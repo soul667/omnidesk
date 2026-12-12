@@ -3,20 +3,23 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>OmniDesk — Minimal Cross-OS Multi-Monitor Remote Desktop in Rust</title>
-<meta name="description" content="Pure-Rust, cross-platform (Linux / macOS / Windows), 21-plugin microkernel & AI-native multi-monitor remote desktop engine." />
+<title>OmniDesk — AI-Native &amp; Everything-Pluginized Multi-Monitor Remote Desktop</title>
+<meta name="description" content="Pure-Rust cross-OS multi-monitor remote desktop microkernel. Everything is a plugin. Native zero-copy bus for AI agents. Pre-built Linux .deb / .rpm, macOS & Windows installers." />
 <style>
   :root {
-    --bg: #09090b;
-    --surface: #111114;
-    --surface-2: #17171b;
-    --border: rgba(255, 255, 255, 0.085);
-    --border-hi: rgba(255, 255, 255, 0.18);
+    --bg: #050507;
+    --bg-elev: #0b0b0e;
+    --surface: rgba(18, 18, 22, 0.78);
+    --surface-solid: #111115;
+    --surface-2: #18181d;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hi: rgba(255, 255, 255, 0.2);
     --fg: #fafafa;
     --fg-2: #a1a1aa;
-    --muted: #71717a;
+    --muted: #6e6e77;
     --inv-bg: #f4f4f5;
     --inv-fg: #09090b;
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -24,50 +27,100 @@
   html {
     background: var(--bg);
     color: var(--fg);
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     scroll-behavior: smooth;
+    overflow-x: hidden;
   }
 
   body {
-    max-width: 1060px;
-    margin: 0 auto;
-    padding: 0 24px 96px;
+    position: relative;
+    min-height: 100vh;
+    overflow-x: hidden;
     line-height: 1.55;
   }
 
   a { color: inherit; text-decoration: none; }
   code, pre { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace; }
 
-  /* Minimal Header */
-  header.nav {
-    height: 64px;
+  /* Ambient Interactive 64x64 SIMD Tile Canvas */
+  #bg-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.72;
+  }
+
+  /* Top Specular Light Horizon */
+  .top-horizon {
+    position: fixed;
+    top: -180px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 920px;
+    height: 320px;
+    background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 45%, transparent 72%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 2;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 24px 110px;
+  }
+
+  /* Sticky Glass Navigation */
+  header.nav-wrap {
+    position: sticky;
+    top: 12px;
+    z-index: 60;
+    max-width: 1120px;
+    margin: 12px auto 0;
+    padding: 0 24px;
+  }
+  .nav {
+    height: 50px;
+    padding: 0 10px 0 16px;
+    border-radius: 11px;
+    background: rgba(12, 12, 16, 0.82);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-bottom: 1px solid var(--border);
   }
   .brand {
-    font-size: 14.5px;
-    font-weight: 650;
+    font-size: 14px;
+    font-weight: 680;
     letter-spacing: -0.02em;
     display: flex;
     align-items: center;
     gap: 10px;
   }
-  .tag {
-    font-size: 10.5px;
-    font-weight: 500;
-    color: var(--fg-2);
-    padding: 2px 7px;
+  .brand-mark {
+    width: 20px;
+    height: 20px;
     border-radius: 5px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    background: var(--fg);
+    color: var(--bg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 800;
   }
   .nav-links {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
   }
   .nbtn {
     height: 30px;
@@ -82,53 +135,506 @@
     align-items: center;
     gap: 6px;
     cursor: pointer;
-    transition: color 0.14s, background 0.14s, border-color 0.14s;
+    transition: all 0.18s var(--ease-out);
   }
-  .nbtn:hover { color: var(--fg); background: rgba(255, 255, 255, 0.05); }
+  .nbtn:hover { color: var(--fg); background: rgba(255, 255, 255, 0.06); }
   .nbtn.solid {
     background: var(--inv-bg);
     color: var(--inv-fg);
-    font-weight: 600;
+    font-weight: 620;
   }
-  .nbtn.solid:hover { background: #ffffff; }
+  .nbtn.solid:hover { background: #ffffff; transform: translateY(-1px); }
 
-  /* Hero */
-  .hero {
-    padding: 64px 0 40px;
+  /* Scroll Reveal Physics */
+  .reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition: opacity 0.75s var(--ease-out), transform 0.75s var(--ease-out);
+  }
+  .reveal.in {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .d1 { transition-delay: 0.07s; }
+  .d2 { transition-delay: 0.14s; }
+  .d3 { transition-delay: 0.21s; }
+
+  /* Mouse-Tracked Specular Spotlight Card (Linear / Vercel Physics) */
+  .glow-card {
+    position: relative;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    transition: transform 0.28s var(--ease-out), border-color 0.28s ease;
+  }
+  .glow-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      480px circle at var(--mx, -500px) var(--my, -500px),
+      rgba(255, 255, 255, 0.085),
+      transparent 42%
+    );
+    pointer-events: none;
+    z-index: 0;
+  }
+  .glow-card > * { position: relative; z-index: 1; }
+  .glow-card:hover {
+    border-color: rgba(255, 255, 255, 0.18);
+    transform: translateY(-2px);
+  }
+
+  /* Top Viewport Scroll Progress Specular Hairline */
+  #scroll-progress {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 2px;
+    width: 0%;
+    background: linear-gradient(90deg, rgba(255,255,255,0.25), #ffffff);
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.55);
+    z-index: 100;
+    pointer-events: none;
+    transition: width 0.06s linear;
+  }
+
+  /* Conic Rotating Specular Border Beam */
+  .beam-wrap {
+    position: relative;
+    display: inline-flex;
+    padding: 1px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .beam-wrap::before {
+    content: "";
+    position: absolute;
+    inset: -140%;
+    background: conic-gradient(from 0deg, transparent 0deg, transparent 290deg, rgba(255,255,255,0.85) 345deg, transparent 360deg);
+    animation: spinBeam 4.2s linear infinite;
+  }
+  @keyframes spinBeam {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .beam-inner {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: #0a0a0e;
+    font-size: 11.5px;
+    color: #e4e4e7;
+    letter-spacing: 0.015em;
+  }
+
+  /* Autonomous Hero SIMD Tile & AI Reticle Overlays */
+  .tile-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 3;
+  }
+  .simd-box {
+    position: absolute;
+    width: 68px;
+    height: 52px;
+    border: 1px solid rgba(255, 255, 255, 0.36);
+    background: rgba(255, 255, 255, 0.045);
+    border-radius: 4px;
+    animation: tilePop 1.35s var(--ease-out) forwards;
+  }
+  .simd-box span {
+    position: absolute;
+    top: -14px;
+    left: 0;
+    font-size: 9px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(255, 255, 255, 0.72);
+    white-space: nowrap;
+  }
+  @keyframes tilePop {
+    0% { opacity: 0; transform: scale(0.92); }
+    22% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.03); }
+  }
+
+  .ai-reticle {
+    position: absolute;
+    left: 62%;
+    top: 48%;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    pointer-events: none;
+    z-index: 5;
+    transition: left 1.45s cubic-bezier(0.22, 1, 0.36, 1), top 1.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ai-ring {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid #fafafa;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 16px rgba(255, 255, 255, 0.35);
+  }
+  .ai-ring::after {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #ffffff;
+  }
+  .ai-ring.ping {
+    animation: aiPing 0.7s ease-out;
+  }
+  @keyframes aiPing {
+    0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.75); }
+    100% { box-shadow: 0 0 0 14px rgba(255, 255, 255, 0); }
+  }
+  .ai-tag {
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(14, 14, 18, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    font-size: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #f4f4f5;
+    white-space: nowrap;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.6);
+  }
+
+  .pipe-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 10px;
+  }
+  .pipe-node {
+    padding: 2px 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.025);
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--muted);
+    transition: all 0.22s ease;
+  }
+  .pipe-node.lit {
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.32);
+    background: rgba(255, 255, 255, 0.11);
+    box-shadow: 0 0 14px rgba(255, 255, 255, 0.12);
+  }
+
+  /* Live Before vs After Problem Comparator */
+  .vs-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .vs-panel {
+    padding: 20px 22px;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 14px;
   }
-  .hero h1 {
-    font-size: clamp(28px, 4.4vw, 44px);
-    font-weight: 680;
-    letter-spacing: -0.035em;
-    line-height: 1.15;
-    max-width: 780px;
+  .vs-panel.legacy {
+    background: rgba(14, 14, 17, 0.65);
+    border-style: dashed;
   }
-  .hero p {
-    color: var(--fg-2);
-    font-size: 15.5px;
-    max-width: 680px;
+  .vs-panel.omni {
+    border-color: rgba(255, 255, 255, 0.24);
+    box-shadow: 0 0 40px rgba(255, 255, 255, 0.04);
   }
-
-  .cmd-bar {
-    margin-top: 6px;
+  .vs-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .vs-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .vs-badge.good {
+    background: #fafafa;
+    color: #050507;
+    border-color: transparent;
+    font-weight: 700;
+  }
+  .vs-mons {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 7px;
+  }
+  .vs-mon {
+    height: 54px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #08080b;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .vs-mon.dead {
+    opacity: 0.45;
+    border-style: dashed;
+    animation: glitchFlicker 3.2s infinite;
+  }
+  @keyframes glitchFlicker {
+    0%, 92%, 100% { opacity: 0.42; }
+    94% { opacity: 0.15; }
+    96% { opacity: 0.58; }
+  }
+  .vs-mon.alive {
+    border-color: rgba(255, 255, 255, 0.22);
+    background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.015));
+  }
+  .vs-code {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #060609;
+    border: 1px solid var(--border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .blur-420 {
+    filter: blur(0.8px);
+    opacity: 0.65;
+    user-select: none;
+  }
+
+  /* Interactive Hot-Plug Plugin Switchboard */
+  .hotplug-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 4px;
+  }
+  .hp-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hp-chip {
+    height: 29px;
+    padding: 0 11px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 540;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.18s var(--ease-out);
+  }
+  .hp-chip:hover { border-color: var(--border-hi); color: var(--fg-2); }
+  .hp-chip.on {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.32);
+    color: #ffffff;
+  }
+  .hp-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #52525b;
+    transition: background 0.18s, box-shadow 0.18s;
+  }
+  .hp-chip.on .hp-dot {
+    background: #fafafa;
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+  }
+  .hp-meter {
+    font-size: 11.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--fg-2);
+  }
+
+  /* Hero Section */
+  .hero {
+    padding: 74px 0 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 20px;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-hi);
+    font-size: 11.5px;
+    color: var(--fg-2);
+    letter-spacing: 0.01em;
+  }
+  .pulse-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #fafafa;
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.7);
+    animation: pulseRing 2.2s infinite;
+  }
+  @keyframes pulseRing {
+    0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.65); }
+    70% { box-shadow: 0 0 0 7px rgba(255, 255, 255, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
+  }
+
+  .hero h1 {
+    font-size: clamp(32px, 5.2vw, 58px);
+    font-weight: 740;
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+    max-width: 900px;
+    background: linear-gradient(180deg, #ffffff 30%, #8e8e98 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .hero-sub {
+    color: var(--fg-2);
+    font-size: clamp(14.5px, 1.6vw, 17px);
+    max-width: 720px;
+    line-height: 1.65;
+  }
+
+  /* Direct Pre-Built Installer CTA Hub */
+  .dl-hub {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 12px;
-    max-width: 640px;
-    padding: 10px 12px 10px 16px;
+    width: 100%;
+    max-width: 720px;
+  }
+  .dl-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .cta-main {
+    position: relative;
+    height: 44px;
+    padding: 0 22px;
     border-radius: 9px;
-    background: var(--surface);
+    background: #fafafa;
+    color: #050507;
+    font-size: 13.5px;
+    font-weight: 660;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+    box-shadow: 0 0 32px rgba(255, 255, 255, 0.16);
+    transition: transform 0.2s var(--ease-out), box-shadow 0.2s ease, background 0.15s;
+  }
+  .cta-main:hover {
+    background: #ffffff;
+    transform: translateY(-2px);
+    box-shadow: 0 8px 40px rgba(255, 255, 255, 0.26);
+  }
+  .cta-sec {
+    height: 44px;
+    padding: 0 16px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border-hi);
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 550;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: all 0.18s var(--ease-out);
+  }
+  .cta-sec:hover {
+    background: rgba(255, 255, 255, 0.1);
+    transform: translateY(-1px);
+  }
+
+  .os-pills {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .os-pill {
+    height: 27px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    color: var(--fg-2);
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+  .os-pill:hover {
+    color: var(--fg);
+    border-color: var(--border-hi);
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .curl-box {
+    width: 100%;
+    max-width: 580px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 10px 9px 15px;
+    border-radius: 9px;
+    background: rgba(10, 10, 14, 0.92);
     border: 1px solid var(--border);
   }
-  .cmd-bar code {
-    font-size: 12.5px;
-    color: var(--fg);
-    overflow-x: auto;
+  .curl-box code {
+    font-size: 12px;
+    color: #d4d4d8;
     white-space: nowrap;
+    overflow-x: auto;
   }
   .copy-btn {
     height: 26px;
@@ -137,23 +643,52 @@
     border: 1px solid var(--border);
     background: var(--surface-2);
     color: var(--fg-2);
-    font-size: 11.5px;
+    font-size: 11px;
     cursor: pointer;
     flex-shrink: 0;
+    transition: all 0.15s;
   }
   .copy-btn:hover { color: var(--fg); border-color: var(--border-hi); }
 
-  /* Interactive Monochrome Workspace Preview */
+  /* 3D Scroll-Tilted Interactive Multi-Monitor Studio */
+  .stage-3d-wrap {
+    margin-top: 26px;
+    perspective: 1400px;
+  }
   .preview-shell {
-    margin-top: 12px;
     position: relative;
     width: 100%;
-    height: 460px;
-    border-radius: 12px;
+    height: 470px;
+    border-radius: 14px;
     background: #060608;
-    border: 1px solid var(--border-hi);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow:
+      0 40px 100px -20px rgba(0, 0, 0, 0.95),
+      0 0 0 1px rgba(255, 255, 255, 0.04),
+      0 -12px 60px rgba(255, 255, 255, 0.045);
     overflow: hidden;
     user-select: none;
+    transform-origin: center top;
+    will-change: transform;
+    transition: transform 0.12s linear;
+  }
+
+  /* Animated Scanning Beam across Preview */
+  .scan-beam {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.28) 50%, transparent 100%);
+    animation: beamSweep 5.5s ease-in-out infinite;
+    pointer-events: none;
+    z-index: 4;
+  }
+  @keyframes beamSweep {
+    0% { top: 48px; opacity: 0; }
+    15% { opacity: 0.7; }
+    85% { opacity: 0.7; }
+    100% { top: 455px; opacity: 0; }
   }
 
   .mock-topbar {
@@ -164,8 +699,8 @@
     height: 32px;
     padding: 3px;
     border-radius: 9px;
-    background: rgba(17, 17, 20, 0.9);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(17, 17, 21, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.11);
     display: flex;
     align-items: center;
     gap: 2px;
@@ -182,28 +717,29 @@
     font-weight: 500;
     cursor: pointer;
     font-variant-numeric: tabular-nums;
+    transition: all 0.15s;
   }
   .m-tab:hover { color: var(--fg); background: rgba(255, 255, 255, 0.06); }
   .m-tab.active {
-    background: rgba(255, 255, 255, 0.13);
+    background: rgba(255, 255, 255, 0.14);
     color: #ffffff;
-    font-weight: 580;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
   }
-  .m-sep { width: 1px; height: 14px; margin: 0 4px; background: rgba(255, 255, 255, 0.08); }
-  .m-fps { font-size: 11px; color: var(--muted); padding: 0 6px; font-variant-numeric: tabular-nums; }
+  .m-sep { width: 1px; height: 14px; margin: 0 4px; background: rgba(255, 255, 255, 0.09); }
+  .m-fps { font-size: 11px; color: var(--muted); padding: 0 7px; font-variant-numeric: tabular-nums; }
 
-  /* Simulated Remote Screen Content */
   .mock-screen {
     position: absolute;
     inset: 52px 68px 16px 16px;
-    border-radius: 8px;
+    border-radius: 9px;
     border: 1px solid var(--border);
-    background: #0c0c0f;
+    background: #0a0a0d;
     padding: 20px 24px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    text-align: left;
   }
   .mock-term-head {
     display: flex;
@@ -217,11 +753,12 @@
   .mock-term-body {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px;
-    line-height: 1.7;
-    color: #d4d4d8;
+    line-height: 1.72;
+    color: #e4e4e7;
     white-space: pre-wrap;
     flex: 1;
     padding-top: 14px;
+    transition: opacity 0.16s ease;
   }
   .mock-foot {
     display: flex;
@@ -233,7 +770,6 @@
     border-top: 1px solid var(--border);
   }
 
-  /* Interactive Right-Side Customizable Floating Quick-Dock */
   .mock-qdock {
     position: absolute;
     right: 12px;
@@ -242,8 +778,8 @@
     width: 44px;
     padding: 3px;
     border-radius: 9px;
-    background: rgba(17, 17, 20, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(17, 17, 21, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.11);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -259,17 +795,15 @@
     background: transparent;
     color: #94949c;
     font-size: 10px;
-    font-weight: 550;
+    font-weight: 560;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
+    transition: all 0.14s;
   }
-  .mq-btn:hover { color: var(--fg); background: rgba(255, 255, 255, 0.06); }
-  .mq-btn.active {
-    background: rgba(255, 255, 255, 0.14);
-    color: #fff;
-  }
+  .mq-btn:hover { color: var(--fg); background: rgba(255, 255, 255, 0.07); }
+  .mq-btn.active { background: rgba(255, 255, 255, 0.14); color: #fff; }
   .mq-btn.active::after {
     content: "";
     position: absolute;
@@ -285,15 +819,17 @@
     right: 64px;
     top: 52%;
     transform: translateY(-50%);
-    width: 196px;
+    width: 204px;
     padding: 10px;
     border-radius: 10px;
-    background: #121215;
+    background: #121216;
     border: 1px solid var(--border-hi);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.8);
     display: none;
     flex-direction: column;
     gap: 6px;
     z-index: 15;
+    text-align: left;
   }
   .mock-picker.open { display: flex; }
   .mp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
@@ -311,306 +847,1024 @@
     cursor: pointer;
   }
   .mp-opt.on {
-    background: rgba(255, 255, 255, 0.13);
+    background: rgba(255, 255, 255, 0.14);
     color: #fff;
-    border-color: rgba(255, 255, 255, 0.28);
+    border-color: rgba(255, 255, 255, 0.3);
   }
 
-  /* Metrics & Architecture Grid */
-  section.block {
-    margin-top: 64px;
+  /* Infinite Kinetic Dual-Row Plugin Marquee */
+  .marquee-wrap {
+    margin-top: 44px;
+    position: relative;
+    overflow: hidden;
+    padding: 10px 0;
+    mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .marquee-track {
+    display: flex;
+    width: max-content;
+    gap: 10px;
+    animation: scrollLeft 34s linear infinite;
+  }
+  .marquee-track.rev {
+    animation: scrollRight 38s linear infinite;
+  }
+  .marquee-wrap:hover .marquee-track {
+    animation-play-state: paused;
+  }
+  @keyframes scrollLeft {
+    from { transform: translate3d(0, 0, 0); }
+    to { transform: translate3d(-50%, 0, 0); }
+  }
+  @keyframes scrollRight {
+    from { transform: translate3d(-50%, 0, 0); }
+    to { transform: translate3d(0, 0, 0); }
+  }
+  .p-pill {
+    height: 32px;
+    padding: 0 13px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--fg-2);
+    white-space: nowrap;
+  }
+  .p-pill b { color: var(--fg); font-weight: 560; }
+  .p-pill code { font-size: 10.5px; color: var(--muted); }
+
+  /* Section Headings */
+  section.sec {
+    margin-top: 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .sec-head {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 700px;
+  }
+  .sec-kicker {
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .sec-head h2 {
+    font-size: clamp(24px, 3.3vw, 36px);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.18;
+  }
+  .sec-head p {
+    color: var(--fg-2);
+    font-size: 14.5px;
+  }
+
+  /* Section 1: Problem vs Solution Cards */
+  .problem-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+  .prob-card {
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .pain-box {
+    padding: 11px 13px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px dashed rgba(255, 255, 255, 0.12);
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .pain-tag {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #a1a1aa;
+    margin-bottom: 4px;
+  }
+  .solve-box h3 {
+    font-size: 15.5px;
+    font-weight: 650;
+    margin-bottom: 7px;
+    letter-spacing: -0.015em;
+  }
+  .solve-box p {
+    font-size: 13px;
+    color: var(--fg-2);
+    line-height: 1.6;
+  }
+
+  /* Section 2: AI x Plugin Microkernel Interactive Signal Bus */
+  .bus-diagram {
+    padding: 24px;
     display: flex;
     flex-direction: column;
     gap: 20px;
   }
-  .block-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 12px;
+  .bus-svg-wrap {
+    width: 100%;
+    overflow: hidden;
+    border-radius: 10px;
+    background: #07070a;
+    border: 1px solid var(--border);
+    padding: 14px;
   }
-  .block-head h2 {
-    font-size: 18px;
-    font-weight: 650;
-    letter-spacing: -0.02em;
+  .flow-line {
+    stroke: rgba(255, 255, 255, 0.14);
+    stroke-width: 1.5;
+    fill: none;
   }
-  .block-head span {
-    font-size: 12px;
-    color: var(--muted);
+  .flow-pulse {
+    stroke: #ffffff;
+    stroke-width: 2;
+    fill: none;
+    stroke-dasharray: 26 190;
+    animation: dashFlow 2.6s linear infinite;
+  }
+  .flow-pulse.fast { animation-duration: 1.7s; }
+  @keyframes dashFlow {
+    from { stroke-dashoffset: 216; }
+    to { stroke-dashoffset: 0; }
   }
 
-  .stats-grid {
+  .arch-explorer {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 12px;
+    grid-template-columns: 320px 1fr;
+    gap: 14px;
   }
-  .stat-card {
-    padding: 16px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .stat-val {
-    font-size: 24px;
-    font-weight: 680;
-    letter-spacing: -0.03em;
-    font-variant-numeric: tabular-nums;
-  }
-  .stat-lbl { font-size: 12px; color: var(--fg-2); }
-  .stat-note { font-size: 11px; color: var(--muted); }
-
-  .cards-3 {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 12px;
-  }
-  .card {
-    padding: 18px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--border);
+  .layer-tabs {
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
-  .card h3 { font-size: 14px; font-weight: 620; }
-  .card p { font-size: 12.5px; color: var(--fg-2); line-height: 1.55; }
-
-  .plugin-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12.5px;
+  .ltab {
+    padding: 15px 16px;
+    border-radius: 11px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--fg-2);
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.2s var(--ease-out);
+  }
+  .ltab:hover { border-color: var(--border-hi); color: var(--fg); }
+  .ltab.active {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #fff;
+    transform: translateX(4px);
+  }
+  .ltab-num {
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .ltab-title { font-size: 14px; font-weight: 650; margin-bottom: 4px; }
+  .ltab-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .ltab.active .ltab-desc { color: var(--fg-2); }
+
+  .layer-code-box {
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: #07070a;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .lcode-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+  }
+  .lcode-pre {
+    font-size: 12.2px;
+    line-height: 1.68;
+    color: #e4e4e7;
+    white-space: pre-wrap;
+    overflow-x: auto;
+    min-height: 190px;
+  }
+
+  /* Section 3: Animated Metrics & Benchmarks */
+  .stats-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  .scard {
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sval {
+    font-size: 32px;
+    font-weight: 720;
+    letter-spacing: -0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+  .slbl { font-size: 12.5px; font-weight: 560; color: var(--fg); }
+  .snote { font-size: 11.5px; color: var(--muted); }
+
+  .bars-card {
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .bar-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bar-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .bar-track {
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
     overflow: hidden;
   }
-  .plugin-table th, .plugin-table td {
-    text-align: left;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #fafafa;
+    width: 0%;
+    transition: width 1.2s var(--ease-out);
   }
-  .plugin-table th {
-    background: var(--surface);
-    color: var(--fg-2);
-    font-weight: 580;
-    font-size: 11.5px;
+  .bar-fill.dim { background: #3f3f46; }
+
+  /* Section 4: Direct Download Packages Table */
+  .pkg-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
   }
-  .plugin-table td code {
-    font-size: 11.5px;
+  .pkg-card {
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .pkg-os { font-size: 14.5px; font-weight: 650; }
+  .pkg-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .pkg-dl {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border-hi);
+    background: rgba(255, 255, 255, 0.05);
     color: var(--fg);
+    font-size: 12px;
+    font-weight: 560;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: all 0.16s;
   }
-  .plugin-table tr:last-child td { border-bottom: none; }
+  .pkg-dl:hover {
+    background: #fafafa;
+    color: #050507;
+    border-color: transparent;
+  }
 
   footer {
-    margin-top: 72px;
-    padding-top: 24px;
+    margin-top: 96px;
+    padding-top: 26px;
     border-top: 1px solid var(--border);
     display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
     justify-content: space-between;
     font-size: 12px;
     color: var(--muted);
   }
 
-  @media (max-width: 820px) {
-    .stats-grid { grid-template-columns: repeat(2, 1fr); }
-    .cards-3 { grid-template-columns: 1fr; }
-    .preview-shell { height: 420px; }
+  @media (max-width: 900px) {
+    .problem-grid, .pkg-grid, .vs-grid { grid-template-columns: 1fr; }
+    .vs-mons { grid-template-columns: repeat(2, 1fr); }
+    .arch-explorer { grid-template-columns: 1fr; }
+    .stats-4 { grid-template-columns: repeat(2, 1fr); }
+    .preview-shell { height: 455px; }
   }
 </style>
 </head>
 <body>
 
-<header class="nav">
-  <div class="brand">
-    <span>OmniDesk</span>
-    <span class="tag">Rust · Linux / macOS / Windows</span>
-  </div>
-  <div class="nav-links">
-    <a class="nbtn" href="#benchmarks" data-zh="性能" data-en="Benchmarks">性能</a>
-    <a class="nbtn" href="#plugins" data-zh="21 项插件" data-en="21 Plugins">21 项插件</a>
-    <button class="nbtn" id="btn-lang">EN</button>
-    <a class="nbtn solid" id="gh-link" href="https://github.com/soul667/omnidesk" target="_blank" rel="noopener">GitHub ↗</a>
-  </div>
+<div id="scroll-progress"></div>
+<canvas id="bg-canvas"></canvas>
+<div class="top-horizon"></div>
+
+<header class="nav-wrap">
+  <nav class="nav">
+    <a class="brand" href="#">
+      <span class="brand-mark">O</span>
+      <span>OmniDesk</span>
+    </a>
+    <div class="nav-links">
+      <a class="nbtn" href="#why" data-zh="解决痛点" data-en="Why">解决痛点</a>
+      <a class="nbtn" href="#architecture" data-zh="AI 插件内核" data-en="AI Microkernel">AI 插件内核</a>
+      <a class="nbtn" href="#downloads" data-zh="安装包下载" data-en="Downloads">安装包下载</a>
+      <button class="nbtn" id="btn-lang">EN</button>
+      <a class="nbtn solid" id="gh-link" href="https://github.com/soul667/omnidesk" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </nav>
 </header>
 
-<section class="hero">
-  <h1 data-zh="极简纯黑、全插件化、AI 原生的跨平台多屏远程桌面引擎。" data-en="Minimal, Everything-Pluginized, AI-Native Multi-Monitor Remote Desktop in Pure Rust.">极简纯黑、全插件化、AI 原生的跨平台多屏远程桌面引擎。</h1>
-  <p data-zh="零客户端安装，浏览器直连 4~6 块 2K/4K 屏幕。内置 AVX2/NEON 64×64 脏块无损 4:4:4 编码、陌生 IP 密码+2FA 首次登录永久加白、右侧自选贴边快捷悬浮栏与零拷贝 /dev/shm AI 帧环。" data-en="Zero client install. Stream 4–6 2K/4K monitors in pure 4:4:4 clarity via AVX2/NEON dirty-tile QOI+LZ4, Stranger-IP Password+2FA auto-whitelisting, customizable right-edge quick dock, and zero-copy /dev/shm AI Seqlock rings.">零客户端安装，浏览器直连 4~6 块 2K/4K 屏幕。内置 AVX2/NEON 64×64 脏块无损 4:4:4 编码、陌生 IP 密码+2FA 首次登录永久加白、右侧自选贴边快捷悬浮栏与零拷贝 /dev/shm AI 帧环。</p>
-
-  <div class="cmd-bar">
-    <code id="boot-cmd">cargo run --release -- serve --bind 0.0.0.0:9870 --fps 60 --plugin-dir ./plugins</code>
-    <button class="copy-btn" id="btn-copy" data-zh="复制" data-en="Copy">复制</button>
-  </div>
-
-  <!-- Interactive Live UI Simulator -->
-  <div class="preview-shell">
-    <div class="mock-topbar">
-      <button class="m-tab active" data-mon="0">HDMI-0</button>
-      <button class="m-tab" data-mon="1">DP-4</button>
-      <button class="m-tab" data-mon="2">DP-0</button>
-      <button class="m-tab" data-mon="3">DP-3</button>
-      <span class="m-sep"></span>
-      <span class="m-fps" id="mock-fps">15 fps (静默省电)</span>
-    </div>
-
-    <div class="mock-screen">
-      <div class="mock-term-head">
-        <span id="mock-title">HDMI-0 · 2560×1440 (+0+1440) · 4:4:4 Lossless</span>
-        <span id="mock-curtain-note">物理屏幕：正常亮屏</span>
-      </div>
-      <div class="mock-term-body" id="mock-body">$ ./omnidesk serve --bind 0.0.0.0:9870 --fps 60 --plugin-dir ./plugins
-INFO omnidesk_platform: Initialized Linux X11 MIT-SHM + RandR + XTest zero-copy backend
-INFO omnidesk_wasm: Loaded ./plugins/center_code_roi.wat &amp; ./plugins/edge_spotlight.wat
-INFO omnidesk::server: Device Auth ready (Password + RFC 6238 2FA -> Auto-Whitelist IP)
-INFO omnidesk::server: Listening on http://0.0.0.0:9870 (4x 2560x1440 = 14.75 MP online)</div>
-      <div class="mock-foot">
-        <span>试着点击上方 HDMI-0..DP-3 切屏，或点击右侧悬浮栏的「黑屏」「+」自定义快捷项</span>
-        <span>0.11 ms 增量编码 · RTT 1.2 ms</span>
+<div class="wrap">
+  <!-- HERO -->
+  <section class="hero">
+    <div class="beam-wrap reveal in">
+      <div class="beam-inner">
+        <span class="pulse-dot"></span>
+        <span data-zh="AI × 插件化桌面微内核 · v0.1.0 Linux .deb / .rpm / macOS / Win 免编译安装包直发" data-en="AI × Plugin Microkernel · v0.1.0 Pre-Built Linux .deb / .rpm / macOS / Win Installers">AI × 插件化桌面微内核 · v0.1.0 Linux .deb / .rpm / macOS / Win 免编译安装包直发</span>
       </div>
     </div>
 
-    <div class="mock-qdock" id="mock-qdock"></div>
-    <div class="mock-picker" id="mock-picker">
-      <div style="display:flex;justify-content:space-between;font-size:11.5px;">
-        <b>右侧悬浮快捷项</b><span style="color:var(--muted);">点击增删</span>
+    <h1 class="reveal in d1" data-zh="终结多屏崩坏与死画面。为人类与 AI 而生的插件化远程桌面。" data-en="End Multi-Monitor Collapse & Dead Pixels. The AI-Plugin Remote Desktop.">终结多屏崩坏与死画面。为人类与 AI 而生的插件化远程桌面。</h1>
+
+    <p class="hero-sub reveal in d2" data-zh="纯血 Rust 打造。不仅为人类解决 Linux 多屏崩溃、4:2:0 代码发虚与客户端臃肿，更将防窥黑屏、输入法、文件直传、WASM 沙箱与 /dev/shm 零拷贝 AI 视觉总线全部化为可热插拔插件。" data-en="Built in pure Rust. Solves Linux multi-monitor DPMS collapse and 4:2:0 blurry code for humans, while turning privacy curtains, file drop, WASM filters, and /dev/shm zero-copy AI vision into hot-swappable plugins.">纯血 Rust 打造。不仅为人类解决 Linux 多屏崩溃、4:2:0 代码发虚与客户端臃肿，更将防窥黑屏、输入法、文件直传、WASM 沙箱与 /dev/shm 零拷贝 AI 视觉总线全部化为可热插拔插件。</p>
+
+    <!-- Direct Pre-Built Download Hub -->
+    <div class="dl-hub reveal in d3">
+      <div class="dl-row">
+        <a class="cta-main" id="primary-dl" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk_0.1.0_amd64.deb">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span id="primary-dl-label" data-zh="下载 Linux 安装包 (.deb · Ubuntu / Debian)" data-en="Download Linux Installer (.deb · Ubuntu / Debian)">下载 Linux 安装包 (.deb · Ubuntu / Debian)</span>
+        </a>
+        <a class="cta-sec" href="https://github.com/soul667/omnidesk/releases/latest" target="_blank" rel="noopener">
+          <span data-zh="全部系统安装包 (Releases)" data-en="All Platforms (Releases)">全部系统安装包 (Releases)</span>
+        </a>
       </div>
-      <div class="mp-grid" id="mp-grid"></div>
+
+      <div class="os-pills">
+        <a class="os-pill" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk_0.1.0_amd64.deb">Ubuntu / Debian <code>.deb</code></a>
+        <a class="os-pill" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk-0.1.0-1.x86_64.rpm">Fedora / RHEL <code>.rpm</code></a>
+        <a class="os-pill" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk-v0.1.0-x86_64-unknown-linux-gnu.tar.gz">Linux Portable <code>.tar.gz</code></a>
+        <a class="os-pill" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk-v0.1.0-aarch64-apple-darwin.tar.gz">macOS Apple Silicon</a>
+        <a class="os-pill" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk-v0.1.0-x86_64-pc-windows-msvc.zip">Windows <code>.exe</code></a>
+      </div>
+
+      <div class="curl-box">
+        <code id="boot-cmd">curl -fsSL https://soul667.github.io/omnidesk/install.sh | sh</code>
+        <button class="copy-btn" id="btn-copy" data-zh="一键安装命令" data-en="Copy Install">一键安装命令</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3D PERSPECTIVE INTERACTIVE STUDIO -->
+  <div class="stage-3d-wrap">
+    <div class="preview-shell" id="tilt-stage">
+      <div class="scan-beam"></div>
+      <div class="mock-topbar">
+        <button class="m-tab active" data-mon="0">HDMI-0</button>
+        <button class="m-tab" data-mon="1">DP-4</button>
+        <button class="m-tab" data-mon="2">DP-0</button>
+        <button class="m-tab" data-mon="3">DP-3</button>
+        <span class="m-sep"></span>
+        <span class="m-fps" id="mock-fps">15 fps · 静默省电</span>
+      </div>
+
+      <div class="mock-screen" id="mock-screen">
+        <div class="tile-overlay" id="tile-overlay"></div>
+        <div class="ai-reticle" id="ai-reticle">
+          <div class="ai-ring" id="ai-ring"></div>
+          <div class="ai-tag" id="ai-tag">AI · /dev/shm 4.1µs · MCP Ready</div>
+        </div>
+        <div class="mock-term-head">
+          <span id="mock-title">HDMI-0 · 2560×1440 (+0+1440) · 4:4:4 Bit-Exact Lossless</span>
+          <span id="mock-curtain-note">物理显示器：正常亮屏</span>
+        </div>
+        <div class="mock-term-body" id="mock-body">$ sudo apt install ./omnidesk_0.1.0_amd64.deb &amp;&amp; omnidesk
+INFO omnidesk_platform: 4x 2560x1440 physical monitors pre-warmed via dedicated MIT-SHM (14.75 MP)
+INFO omnidesk_wasm: Hot-loaded 3 zero-recompile .wat plugins (8.0 µs filter chain)
+INFO omnidesk_ai: Zero-copy Seqlock ring active at /dev/shm/omnidesk_mon_{0..3}.shm + 7-tool MCP /mcp
+INFO omnidesk::server: Listening on http://0.0.0.0:9870 (Password + RFC 6238 2FA -> Auto-Whitelist IP)</div>
+        <div class="pipe-strip" id="pipe-strip">
+          <span class="pipe-node lit">01 MIT-SHM 0.4ms</span>
+          <span class="pipe-node">02 WASM .wat 8.0µs</span>
+          <span class="pipe-node">03 AI Seqlock 4.1µs</span>
+          <span class="pipe-node">04 4:4:4 QOI+LZ4 0.11ms</span>
+        </div>
+        <div class="mock-foot">
+          <span data-zh="实时交互：点击顶栏秒切 4 块 2K 屏，或点右侧悬浮栏体验「黑屏防窥」与「+」自由钉选插件" data-en="Live Interactive: Switch 4x 2K monitors above, or click the right dock to toggle Privacy Curtain & pin plugins">实时交互：点击顶栏秒切 4 块 2K 屏，或点右侧悬浮栏体验「黑屏防窥」与「+」自由钉选插件</span>
+          <span id="mock-telemetry">0.11 ms Delta · 21 Plugins Active</span>
+        </div>
+      </div>
+
+      <div class="mock-qdock" id="mock-qdock"></div>
+      <div class="mock-picker" id="mock-picker">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;">
+          <b>自选右侧悬浮插件</b><span style="color:var(--muted);">点击增删</span>
+        </div>
+        <div class="mp-grid" id="mp-grid"></div>
+      </div>
     </div>
   </div>
-</section>
 
-<section class="block" id="benchmarks">
-  <div class="block-head">
-    <h2 data-zh="实机四屏 2K (5120×2880) 性能指标" data-en="Live 4× 2560×1440 (14.75 MP) Benchmarks">实机四屏 2K (5120×2880) 性能指标</h2>
-    <span>Ubuntu 6.8 · x86_64 AVX2 · 4× 2560×1440</span>
-  </div>
-  <div class="stats-grid">
-    <div class="stat-card">
-      <div class="stat-val">0.11 ms</div>
-      <div class="stat-lbl" data-zh="2% 脏块编码耗时" data-en="2% Dirty-Tile Encode">2% 脏块编码耗时</div>
-      <div class="stat-note">3B 纯色块 + 4:4:4 QOI + LZ4</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-val">0.00%</div>
-      <div class="stat-lbl" data-zh="闲置副屏 CPU 占用" data-en="Unviewed Monitor CPU">闲置副屏 CPU 占用</div>
-      <div class="stat-note">无观众真休眠 + 帧池自动缩容</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-val">358 KB</div>
-      <div class="stat-lbl" data-zh="2K 4:4:4 无损整帧" data-en="2560×1440 4:4:4 Keyframe">2K 4:4:4 无损整帧</div>
-      <div class="stat-note">代码终端文字零色度抽样发虚</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-val">&lt; 10 µs</div>
-      <div class="stat-lbl" data-zh="WASM 插件链开销" data-en="WASM Filter Overhead">WASM 插件链开销</div>
-      <div class="stat-note">64B Seqlock 零拷贝共享帧环</div>
-    </div>
+  <!-- DUAL-ROW INFINITE KINETIC PLUGIN MARQUEE -->
+  <div class="marquee-wrap">
+    <div class="marquee-track" id="mq-row-1"></div>
+    <div class="marquee-track rev" id="mq-row-2"></div>
   </div>
 
-  <div class="cards-3">
-    <div class="card">
-      <h3 data-zh="跨三端零拷贝内核" data-en="Cross-OS Native Capture & Input">跨三端零拷贝内核</h3>
-      <p data-zh="Linux 每屏独立 MIT-SHM 共享内存 + RandR 实时几何自愈 + XTest；macOS CoreGraphics + Quartz CGEvent；Windows Win32 GDI + SendInput，一套 6-Crate Rust 工作区原生编译。" data-en="Dedicated per-monitor X11 MIT-SHM + dynamic RandR + XTest on Linux, CoreGraphics/CGEvent FFI on macOS, and GDI/SendInput on Windows."></p>
+  <!-- SECTION 1: SOLVING REAL PROBLEMS -->
+  <section class="sec" id="why">
+    <div class="sec-head reveal">
+      <span class="sec-kicker">01 / PROBLEM → BREAKTHROUGH</span>
+      <h2 data-zh="为什么我们要用 Rust 重写一台远程桌面？" data-en="Why Rewrite Remote Desktop from Scratch in Rust?">为什么我们要用 Rust 重写一台远程桌面？</h2>
+      <p data-zh="现有远程工具要么为单屏办公设计、要么把代码压成模糊色块、要么是一个无法接入 AI Agent 的封闭黑盒。OmniDesk 直击三大工程顽疾：" data-en="Legacy remote tools break on multi-monitor Linux setups, blur code with 4:2:0 chroma subsampling, and trap pixels away from AI agents.">现有远程工具要么为单屏办公设计、要么把代码压成模糊色块、要么是一个无法接入 AI Agent 的封闭黑盒。OmniDesk 直击三大工程顽疾：</p>
     </div>
-    <div class="card">
-      <h3 data-zh="陌生 IP 首次 2FA 永久加白" data-en="Password + 2FA Auto-Whitelist">陌生 IP 首次 2FA 永久加白</h3>
-      <p data-zh="内置纯 Rust SHA-1 / RFC 6238 TOTP 动态口令与 SVG 二维码。陌生 IP 首次校验密码 + 6 位 2FA 后自动写入信任设备清单，后续同 IP 免输秒进，随时可查看与移除历史连接 IP。" data-en="Pure-Rust RFC 6238 TOTP + password login gate. Unfamiliar IPs authenticate once to enter the trusted IP registry permanently."></p>
+
+    <!-- Live Visual Before vs After Problem Stage -->
+    <div class="vs-grid">
+      <div class="glow-card vs-panel legacy reveal">
+        <div class="vs-head">
+          <span style="color:var(--muted);" data-zh="传统远程桌面 · 封闭黑盒架构" data-en="Legacy Remote Desktops · Closed Monolith">传统远程桌面 · 封闭黑盒架构</span>
+          <span class="vs-badge">3 Pain Bottlenecks</span>
+        </div>
+        <div class="vs-mons">
+          <div class="vs-mon"><span>DP-0</span><span style="color:var(--fg-2);">4:2:0 Blur</span></div>
+          <div class="vs-mon dead"><span>HDMI-0</span><span>1×1px ERR</span></div>
+          <div class="vs-mon dead"><span>DP-4</span><span>DPMS DEAD</span></div>
+          <div class="vs-mon dead"><span>DP-3</span><span>NO SIGNAL</span></div>
+        </div>
+        <div class="vs-code">
+          <span class="blur-420">fn encode_chroma_420() // 终端代码彩边发虚</span>
+          <span style="color:var(--muted);font-size:10.5px;">CPU 38% · AI 38ms PNG</span>
+        </div>
+      </div>
+
+      <div class="glow-card vs-panel omni reveal d1">
+        <div class="vs-head">
+          <span data-zh="OmniDesk · AI × 插件化微内核" data-en="OmniDesk · AI × Plugin Microkernel">OmniDesk · AI × 插件化微内核</span>
+          <span class="vs-badge good">SOLVED IN RUST</span>
+        </div>
+        <div class="vs-mons">
+          <div class="vs-mon alive"><span>HDMI-0</span><span>2K 60Hz</span></div>
+          <div class="vs-mon alive"><span>DP-4</span><span>0.00% 休眠</span></div>
+          <div class="vs-mon alive"><span>DP-0</span><span>0.25s 自愈</span></div>
+          <div class="vs-mon alive"><span>DP-3</span><span>AI 4.1µs</span></div>
+        </div>
+        <div class="vs-code">
+          <span style="color:#ffffff;">fn simd_444_lossless() // 100% 刀锋像素级无损</span>
+          <span style="color:#fafafa;font-size:10.5px;">0.11ms · /dev/shm 零拷贝</span>
+        </div>
+      </div>
     </div>
-    <div class="card">
-      <h3 data-zh="AI 原生 MCP 与 dx-mouse 协同" data-en="7-Tool MCP & 28Hz Visual Mouse">AI 原生 MCP 与 dx-mouse 协同</h3>
-      <p data-zh="同时提供 HTTP `/mcp` 与 `omnidesk mcp` 标准 stdio 服务，导出 `/dev/shm/omnidesk_mon_*.shm` 无锁帧环，并原生桥接 RTX 3090 常驻 `dx-mouse` 视觉点击与 VLM 识屏。" data-en="Built-in 7-tool stdio/HTTP MCP server, `/dev/shm` lock-free frame ring for Python/C++ agents, and 28Hz visual mouse automation."></p>
+
+    <div class="problem-grid">
+      <div class="glow-card prob-card reveal">
+        <div class="pain-box">
+          <span class="pain-tag">旧痛点 · 多屏与功耗灾难</span><br/>
+          Linux 四屏 DPMS 息屏唤醒后副屏直接缩成 <code>1px</code> 黑线；后台跑 40 线程强化学习训练时，传统抓屏狂抢 CPU。
+        </div>
+        <div class="solve-box">
+          <h3>动态几何自愈 + 0% 真休眠</h3>
+          <p>每屏独立 MIT-SHM 零拷贝通道并实时流水线探测 RandR 根几何，休眠唤醒 0.25s 自愈；无人观看副屏 0.00% 真休眠，静止阅读 2.2s 自动降频至 15Hz 省 75% CPU，动键鼠 &lt;1ms 瞬醒满帧。</p>
+        </div>
+      </div>
+
+      <div class="glow-card prob-card reveal d1">
+        <div class="pain-box">
+          <span class="pain-tag">旧痛点 · 代码发虚与装包繁琐</span><br/>
+          传统 H.264 4:2:0 色度减半让暗色终端红蓝字边缘发糊；每换一台手机或电脑都要装几百 MB 客户端与配账号。
+        </div>
+        <div class="solve-box">
+          <h3>零安装浏览器 4:4:4 刀锋原画</h3>
+          <p>打开网页即连。AVX2 64×64 脏块扫描同步识别文字高频梯度，结合 3 字节纯色块快径与 L1 缓存 QOI + 整包 LZ4，代码终端 100% 位精确无损；陌生 IP 首次「密码+2FA」验证后永久免输直连。</p>
+        </div>
+      </div>
+
+      <div class="glow-card prob-card reveal d2">
+        <div class="pain-box">
+          <span class="pain-tag">旧痛点 · 功能僵死且对 AI 失明</span><br/>
+          想在实验室防窥黑屏、传文件、解决 Mac 中英快捷键冲突全靠打补丁；AI 读一帧画面要截 PNG 走 HTTP 慢数十毫秒。
+        </div>
+        <div class="solve-box">
+          <h3>万物皆插件 · AI 零拷贝具身</h3>
+          <p>21 项能力全部解耦为带微秒探针的热插拔插件，随时钉入右侧悬浮栏；同时以 64B Seqlock 导出 <code>/dev/shm</code> 原始内存帧环并内置 7 工具 MCP 服务与 28Hz <code>dx-mouse</code> 视觉点击桥。</p>
+        </div>
+      </div>
     </div>
-  </div>
-</section>
+  </section>
 
-<section class="block" id="plugins">
-  <div class="block-head">
-    <h2 data-zh="21 项热插拔微内核插件矩阵" data-en="21 Hot-Swappable Microkernel Plugins">21 项热插拔微内核插件矩阵</h2>
-    <span data-zh="全部支持微秒级探针统计、运行时热开关与右侧悬浮栏一键固定" data-en="Runtime hot-toggle, microsecond telemetry, and 1-click right-dock pinning">全部支持微秒级探针统计、运行时热开关与右侧悬浮栏一键固定</span>
-  </div>
+  <!-- SECTION 2: CORE PHILOSOPHY — AI x PLUGIN MICROKERNEL -->
+  <section class="sec" id="architecture">
+    <div class="sec-head reveal">
+      <span class="sec-kicker">02 / CORE PHILOSOPHY · AI × PLUGIN-IZED</span>
+      <h2 data-zh="核心设计理念：万物皆可插件，原生为 AI 而生。" data-en="Core Philosophy: Everything Is a Plugin. Native for AI Agents.">核心设计理念：万物皆可插件，原生为 AI 而生。</h2>
+      <p data-zh="OmniKernel 微内核不写死任何业务逻辑。每一帧像素、每一次键鼠事件都流经三层可热插拔总线，人类浏览器与本地 AI 共享同一条零拷贝高速通路：" data-en="OmniKernel hardcodes zero policy. Every pixel frame and input event flows through a 3-tier hot-swappable bus shared by human browsers and local AI agents.">OmniKernel 微内核不写死任何业务逻辑。每一帧像素、每一次键鼠事件都流经三层可热插拔总线，人类浏览器与本地 AI 共享同一条零拷贝高速通路：</p>
+    </div>
 
-  <table class="plugin-table">
-    <thead>
-      <tr>
-        <th>Plugin ID</th>
-        <th data-zh="名称" data-en="Name">名称</th>
-        <th data-zh="核心能力" data-en="Capability">核心能力</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr><td><code>privacy.physical_curtain</code></td><td>物理防窥黑屏</td><td>硬件 LUT 压黑物理显示器防窥，远程抓屏保持 100% 正常亮度，断连自动恢复</td></tr>
-      <tr><td><code>display.eco_idle_vrr</code></td><td>智能静默降频</td><td>桌面静止 2.2s 自动降至 15Hz 省 75% CPU，键鼠触发 &lt;1ms 瞬时恢复 60/120Hz</td></tr>
-      <tr><td><code>transfer.file_drop_portal</code></td><td>拖拽传文件</td><td>文件直接拖入远程画面上传至 <code>Downloads/OmniDesk</code> 并自动复制路径到剪贴板</td></tr>
-      <tr><td><code>power.anti_sleep_keepalive</code></td><td>防休眠保活</td><td>定时重置 DPMS / 屏保计时器，防止通宵跑训练时多块副屏休眠掉线</td></tr>
-      <tr><td><code>input.macos_ime_switcher</code></td><td>跨端中英切换</td><td>绕过 macOS 本地快捷键拦截，支持悬浮键、<code>⌥Space</code> 与双击 <code>Shift</code> 秒切远端输入法</td></tr>
-      <tr><td><code>input.system_chord_guard</code></td><td>系统组合键直发</td><td>原子注入浏览器拦截的显示桌面、工作区概览、<code>Alt+Tab</code>、开终端等系统快捷键</td></tr>
-      <tr><td><code>input.clipboard_bridge</code></td><td>双向剪贴板</td><td>跨 Linux / macOS / Windows 读写系统剪贴板，或一键将文本直接打字上屏</td></tr>
-      <tr><td><code>capture.lossless_snapshot</code></td><td>原画无损截屏</td><td>绕过浏览器画布缩放，直接从原始帧缓冲导出 100% 位精确 4:4:4 PNG</td></tr>
-      <tr><td><code>wasm.user.center_code_roi</code></td><td>中心代码增强</td><td>外部 <code>.wat</code> 热加载插件，弱网优先锁定中央 60% 编辑器视野无损 4:4:4</td></tr>
-      <tr><td><code>wasm.user.opt_top_corner_redact</code></td><td>右上通知打码</td><td>外部 <code>.wat</code> 热加载插件，开启后在编码前自动像素化打码右上角系统通知弹窗</td></tr>
-      <tr><td><code>ai.shm_seqlock_tap</code></td><td>共享内存帧环</td><td>15Hz 节流导出 <code>/dev/shm/omnidesk_mon_{id}.shm</code> 供外部 Python/C++ 零拷贝读帧</td></tr>
-      <tr><td><code>security.trusted_ip_2fa</code></td><td>IP 门禁与 2FA</td><td>陌生 IP 密码 + TOTP 二步验证自动加白与在线设备连接计数</td></tr>
-    </tbody>
-  </table>
-</section>
+    <!-- Animated SVG Live Signal Bus + Interactive Hot-Plug Switchboard -->
+    <div class="glow-card bus-diagram reveal">
+      <div class="hotplug-bar">
+        <div class="hp-chips" id="hp-chips">
+          <button class="hp-chip on" data-us="4.1" data-role="ai"><span class="hp-dot"></span><span>AI 零拷贝帧环 (4.1µs)</span></button>
+          <button class="hp-chip on" data-us="0.8" data-role="ai"><span class="hp-dot"></span><span>MCP 28Hz 视觉点击</span></button>
+          <button class="hp-chip on" data-us="8.0" data-role="wasm"><span class="hp-dot"></span><span>WASM 弹窗脱敏 (8.0µs)</span></button>
+          <button class="hp-chip on" data-us="0.2" data-role="sys"><span class="hp-dot"></span><span>物理防窥黑屏 LUT</span></button>
+          <button class="hp-chip on" data-us="0.3" data-role="sys"><span class="hp-dot"></span><span>15Hz 智能静默降频</span></button>
+          <button class="hp-chip on" data-us="0.5" data-role="sys"><span class="hp-dot"></span><span>陌生 IP 2FA 自动加白</span></button>
+        </div>
+        <div class="hp-meter" id="hp-meter">热挂载 6/6 核心插件 · 总线耗时 13.9 µs</div>
+      </div>
 
-<footer>
-  <span>OmniDesk · MIT / Apache-2.0 License</span>
-  <span>Built with pure Rust (`omnidesk-core`, `omnidesk-platform`, `omnidesk-codecs`, `omnidesk-wasm`, `omnidesk-ai`, `omnidesk-daemon`)</span>
-</footer>
+      <div class="bus-svg-wrap">
+        <svg viewBox="0 0 980 156" width="100%" height="156" style="display:block;">
+          <defs>
+            <filter id="pkt-glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="2.4" result="blur"/>
+              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+
+          <!-- Source Node -->
+          <rect x="12" y="34" width="196" height="88" rx="10" fill="#101014" stroke="rgba(255,255,255,0.18)"/>
+          <text x="110" y="68" fill="#fafafa" font-size="12.5" font-weight="650" text-anchor="middle">4× 2K 零拷贝帧池</text>
+          <text x="110" y="88" fill="#71717a" font-size="10.5" text-anchor="middle">MIT-SHM / Quartz / Win32</text>
+          <text x="110" y="106" fill="#a1a1aa" font-size="10" font-family="monospace" text-anchor="middle">64B Aligned FramePool</text>
+
+          <!-- Flow 1 -> 2 + Luminous Traveling Packet -->
+          <path id="p-in" class="flow-line" d="M 208 78 L 336 78"/>
+          <path class="flow-pulse" d="M 208 78 L 336 78"/>
+          <circle r="3.2" fill="#ffffff" filter="url(#pkt-glow)">
+            <animateMotion dur="1.35s" repeatCount="indefinite"><mpath href="#p-in"/></animateMotion>
+          </circle>
+
+          <!-- Center OmniKernel Plugin Bus -->
+          <rect id="bus-core-rect" x="336" y="18" width="292" height="120" rx="12" fill="#141419" stroke="rgba(255,255,255,0.38)"/>
+          <text x="482" y="46" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">OmniKernel 21-Plugin 热总线</text>
+          <text x="482" y="68" fill="#a1a1aa" font-size="10.5" font-family="monospace" text-anchor="middle">WASM .wat Sandbox (8 µs)</text>
+          <text x="482" y="88" fill="#a1a1aa" font-size="10.5" font-family="monospace" text-anchor="middle">Privacy Curtain · Eco VRR · File Drop</text>
+          <text x="482" y="108" fill="#a1a1aa" font-size="10.5" font-family="monospace" text-anchor="middle">IME Switch · 2FA IP Guard · Chords</text>
+
+          <!-- Branch Flows 2 -> 3A (Human Web) & 3B (AI Zero-Copy) -->
+          <path id="p-human" class="flow-line" d="M 628 56 C 680 56, 690 42, 748 42"/>
+          <path class="flow-pulse fast" d="M 628 56 C 680 56, 690 42, 748 42"/>
+          <circle r="3" fill="#ffffff" filter="url(#pkt-glow)">
+            <animateMotion dur="1.15s" repeatCount="indefinite"><mpath href="#p-human"/></animateMotion>
+          </circle>
+
+          <path id="p-ai" class="flow-line" d="M 628 100 C 680 100, 690 114, 748 114"/>
+          <path id="pulse-ai" class="flow-pulse" d="M 628 100 C 680 100, 690 114, 748 114"/>
+          <circle id="pkt-ai" r="3.2" fill="#ffffff" filter="url(#pkt-glow)">
+            <animateMotion dur="1.45s" repeatCount="indefinite"><mpath href="#p-ai"/></animateMotion>
+          </circle>
+
+          <!-- Sink A: Human Web 4:4:4 -->
+          <rect x="748" y="12" width="220" height="58" rx="9" fill="#101014" stroke="rgba(255,255,255,0.18)"/>
+          <text x="858" y="38" fill="#fafafa" font-size="12" font-weight="650" text-anchor="middle">人类极简 Web 工作台</text>
+          <text x="858" y="56" fill="#71717a" font-size="10.5" font-family="monospace" text-anchor="middle">4:4:4 QOI+LZ4 · VSync rAF</text>
+
+          <!-- Sink B: AI Embodied Zero-Copy Bus -->
+          <rect id="sink-ai-rect" x="748" y="86" width="220" height="58" rx="9" fill="#101014" stroke="rgba(255,255,255,0.32)"/>
+          <text x="858" y="112" fill="#ffffff" font-size="12" font-weight="650" text-anchor="middle">AI 具身零拷贝帧环 &amp; MCP</text>
+          <text x="858" y="130" fill="#a1a1aa" font-size="10.5" font-family="monospace" text-anchor="middle">/dev/shm (4.1µs) · dx-mouse 28Hz</text>
+        </svg>
+      </div>
+
+      <div class="arch-explorer">
+        <div class="layer-tabs">
+          <button class="ltab active" data-layer="0">
+            <div class="ltab-num">LAYER 01 · AI EMBODIED BUS</div>
+            <div class="ltab-title">零拷贝 /dev/shm 帧环 + 7 工具 MCP</div>
+            <div class="ltab-desc">外部 Python / VLM / RL Agent 直接 mmap 共享内存微秒级取帧，原生调度 28Hz dx-mouse 视觉点击。</div>
+          </button>
+          <button class="ltab" data-layer="1">
+            <div class="ltab-num">LAYER 02 · WASM HOT SANDBOX</div>
+            <div class="ltab-title">免重编 .wat / .wasm 像素与键鼠插件</div>
+            <div class="ltab-desc">往 plugins/ 放入 10 行 WebAssembly 即可热注入通知弹窗打码、光标焦点无损增强或跨系统改键。</div>
+          </button>
+          <button class="ltab" data-layer="2">
+            <div class="ltab-num">LAYER 03 · WORKSTATION PLUGINS</div>
+            <div class="ltab-title">实战派系统插件与右侧悬浮钉选</div>
+            <div class="ltab-desc">物理防窥黑屏、拖拽传文件、防休眠保活、跨端中英秒切、2FA 自动加白，一键固定到右侧悬浮栏。</div>
+          </button>
+        </div>
+
+        <div class="layer-code-box">
+          <div class="lcode-head">
+            <span id="lcode-file">examples/shm_zero_copy_ai_reader.py + POST /mcp</span>
+            <span id="lcode-metric">Read Latency: 4.1 µs · Zero Serialization</span>
+          </div>
+          <pre class="lcode-pre" id="lcode-body"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: LIVE ANIMATED BENCHMARKS -->
+  <section class="sec" id="benchmarks">
+    <div class="sec-head reveal">
+      <span class="sec-kicker">03 / VERIFIED PERFORMANCE</span>
+      <h2 data-zh="四屏 2560×1440 (14.75 MP) 实机压测" data-en="Measured on 4× 2560×1440 (14.75 MP) Live Hardware">四屏 2560×1440 (14.75 MP) 实机压测</h2>
+      <p data-zh="在后台满载 40 线程强化学习训练的 Ubuntu + RTX 3090 四屏工作站上实测：" data-en="Benchmarked live on a 4-monitor Ubuntu + RTX 3090 workstation under heavy ML training load:">在后台满载 40 线程强化学习训练的 Ubuntu + RTX 3090 四屏工作站上实测：</p>
+    </div>
+
+    <div class="stats-4">
+      <div class="glow-card scard reveal">
+        <div class="sval" data-count="0.11" data-suffix=" ms">0.11 ms</div>
+        <div class="slbl">2% 脏块增量编码</div>
+        <div class="snote">3B 纯色块快径 + 4:4:4 QOI</div>
+      </div>
+      <div class="glow-card scard reveal d1">
+        <div class="sval" data-count="0.00" data-suffix="%">0.00%</div>
+        <div class="slbl">无观众副屏 CPU 占用</div>
+        <div class="snote">真休眠 + 帧池自动缩容至 2 块</div>
+      </div>
+      <div class="glow-card scard reveal d2">
+        <div class="sval" data-count="358" data-suffix=" KB">358 KB</div>
+        <div class="slbl">2K 4:4:4 位精确无损整帧</div>
+        <div class="snote">比传统无损截图缩小 85%+</div>
+      </div>
+      <div class="glow-card scard reveal d3">
+        <div class="sval" data-count="21" data-suffix=" 项">21 项</div>
+        <div class="slbl">内置可热插拔微内核插件</div>
+        <div class="snote">WASM 沙箱链总开销 &lt; 10 µs</div>
+      </div>
+    </div>
+
+    <div class="glow-card bars-card reveal" id="bars-trigger">
+      <div class="bar-row">
+        <div class="bar-meta">
+          <span><b>OmniDesk</b> · AI 进程通过 <code>/dev/shm</code> Seqlock 读取 2K 原始帧</span>
+          <code>0.004 ms (4.1 µs)</code>
+        </div>
+        <div class="bar-track"><div class="bar-fill" data-w="3%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta">
+          <span style="color:var(--muted);">传统方案 · HTTP 截图 PNG 编码 + Base64 反序列化</span>
+          <code style="color:var(--muted);">38.0 ms (慢 9,200×)</code>
+        </div>
+        <div class="bar-track"><div class="bar-fill dim" data-w="94%"></div></div>
+      </div>
+      <div class="bar-row" style="margin-top:6px;">
+        <div class="bar-meta">
+          <span><b>OmniDesk</b> · 2560×1440 编码写代码 2% 脏块增量耗时</span>
+          <code>0.11 ms</code>
+        </div>
+        <div class="bar-track"><div class="bar-fill" data-w="6%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta">
+          <span style="color:var(--muted);">传统方案 · 全帧软编重采样管线</span>
+          <code style="color:var(--muted);">14.5 ms</code>
+        </div>
+        <div class="bar-track"><div class="bar-fill dim" data-w="78%"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: PRE-BUILT RELEASE PACKAGES -->
+  <section class="sec" id="downloads">
+    <div class="sec-head reveal">
+      <span class="sec-kicker">04 / ZERO-BUILD INSTALLERS</span>
+      <h2 data-zh="开箱即用安装包（无需安装 Rust 编译环境）" data-en="Ready-to-Run Installers (No Rust Toolchain Required)">开箱即用安装包（无需安装 Rust 编译环境）</h2>
+      <p data-zh="由 GitHub Actions 自动构建打包全平台原生安装包，内置全部 WASM 插件与 systemd 用户级自启服务：" data-en="Built automatically via GitHub Actions with bundled WASM plugins and Linux systemd user service:">由 GitHub Actions 自动构建打包全平台原生安装包，内置全部 WASM 插件与 systemd 用户级自启服务：</p>
+    </div>
+
+    <div class="pkg-grid">
+      <div class="glow-card pkg-card reveal">
+        <div>
+          <div class="pkg-os">Ubuntu / Debian Linux (<code>.deb</code>)</div>
+          <div class="pkg-sub">原生系统包 · 含 <code>/usr/bin/omnidesk</code>、WASM 插件集与 <code>systemctl --user enable --now omnidesk</code> 服务</div>
+        </div>
+        <a class="pkg-dl" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk_0.1.0_amd64.deb">
+          <code>omnidesk_0.1.0_amd64.deb</code>
+          <span>下载 ↓</span>
+        </a>
+      </div>
+
+      <div class="glow-card pkg-card reveal d1">
+        <div>
+          <div class="pkg-os">Fedora / RHEL / openSUSE (<code>.rpm</code>)</div>
+          <div class="pkg-sub">标准 x86_64 RPM 安装包 · 同时提供免 root 解压即用的通用 Linux <code>.tar.gz</code> 便携包</div>
+        </div>
+        <a class="pkg-dl" href="https://github.com/soul667/omnidesk/releases/latest/download/omnidesk-0.1.0-1.x86_64.rpm">
+          <code>omnidesk-0.1.0-1.x86_64.rpm</code>
+          <span>下载 ↓</span>
+        </a>
+      </div>
+
+      <div class="glow-card pkg-card reveal d2">
+        <div>
+          <div class="pkg-os">macOS &amp; Windows 预编译包</div>
+          <div class="pkg-sub">macOS Apple Silicon (<code>M1–M4</code>) 原生包与 Windows <code>x86_64</code> 单文件免安装 <code>omnidesk.exe</code></div>
+        </div>
+        <a class="pkg-dl" href="https://github.com/soul667/omnidesk/releases/latest" target="_blank" rel="noopener">
+          <code>macOS .tar.gz / Win .zip</code>
+          <span>Releases ↗</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>OmniDesk · MIT / Apache-2.0 License · Built in Pure Rust</span>
+    <span><a href="https://github.com/soul667/omnidesk" target="_blank" rel="noopener">github.com/soul667/omnidesk</a> · <a href="https://github.com/soul667/omnidesk/releases" target="_blank" rel="noopener">Releases</a></span>
+  </footer>
+</div>
 
 <script>
 (() => {
-  // Auto-resolve GitHub repo link when hosted on *.github.io/<repo>/
-  const ghLink = document.getElementById('gh-link');
-  if (location.hostname.endsWith('.github.io')) {
-    const owner = location.hostname.replace('.github.io', '');
-    const repo = (location.pathname.split('/').filter(Boolean)[0]) || 'omnidesk';
-    ghLink.href = `https://github.com/${owner}/${repo}`;
+  // 1. Live 60fps Cursor-Warped 64x64 SIMD Tile-Mesh Background Canvas
+  const bg = document.getElementById('bg-canvas');
+  const bctx = bg.getContext('2d');
+  let cw = 0, ch = 0, mx = -999, my = -999;
+  const pulses = [];
+
+  function resizeBg() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cw = window.innerWidth;
+    ch = window.innerHeight;
+    bg.width = cw * dpr;
+    bg.height = ch * dpr;
+    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resizeBg();
+  window.addEventListener('resize', resizeBg);
+
+  window.addEventListener('pointermove', (e) => {
+    mx = e.clientX;
+    my = e.clientY;
+    for (const card of document.querySelectorAll('.glow-card')) {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      card.style.setProperty('--my', `${e.clientY - r.top}px`);
+    }
+  });
+
+  setInterval(() => {
+    if (pulses.length < 7) {
+      const gx = Math.floor(Math.random() * Math.max(4, Math.ceil(cw / 64))) * 64;
+      const gy = Math.floor(Math.random() * Math.max(4, Math.ceil(ch / 64))) * 64;
+      pulses.push({ x: gx, y: gy, life: 1.0 });
+    }
+  }, 520);
+
+  function drawBg() {
+    bctx.clearRect(0, 0, cw, ch);
+    const step = 64;
+    bctx.lineWidth = 1;
+
+    for (let x = 0; x <= cw; x += step) {
+      bctx.strokeStyle = 'rgba(255,255,255,0.025)';
+      bctx.beginPath();
+      bctx.moveTo(x + 0.5, 0);
+      bctx.lineTo(x + 0.5, ch);
+      bctx.stroke();
+    }
+    for (let y = 0; y <= ch; y += step) {
+      bctx.strokeStyle = 'rgba(255,255,255,0.025)';
+      bctx.beginPath();
+      bctx.moveTo(0, y + 0.5);
+      bctx.lineTo(cw, y + 0.5);
+      bctx.stroke();
+    }
+
+    // Highlight active 64x64 SIMD dirty tiles near cursor
+    if (mx > 0 && my > 0) {
+      const cx0 = Math.floor(mx / step) * step;
+      const cy0 = Math.floor(my / step) * step;
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
+          const tx = cx0 + dx * step;
+          const ty = cy0 + dy * step;
+          const dist = Math.hypot(tx + 32 - mx, ty + 32 - my);
+          if (dist < 165) {
+            const a = (1 - dist / 165) * 0.14;
+            bctx.fillStyle = `rgba(255,255,255,${a * 0.35})`;
+            bctx.fillRect(tx, ty, step, step);
+            bctx.strokeStyle = `rgba(255,255,255,${a})`;
+            bctx.strokeRect(tx + 0.5, ty + 0.5, step - 1, step - 1);
+          }
+        }
+      }
+    }
+
+    // Autonomous AI-ROI Tile Pulses
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const p = pulses[i];
+      p.life -= 0.014;
+      if (p.life <= 0) { pulses.splice(i, 1); continue; }
+      const alpha = Math.sin(p.life * Math.PI) * 0.09;
+      bctx.fillStyle = `rgba(255,255,255,${alpha * 0.5})`;
+      bctx.fillRect(p.x, p.y, step, step);
+      bctx.strokeStyle = `rgba(255,255,255,${alpha * 1.4})`;
+      bctx.strokeRect(p.x + 0.5, p.y + 0.5, step - 1, step - 1);
+    }
+    requestAnimationFrame(drawBg);
+  }
+  requestAnimationFrame(drawBg);
+
+  // 2. Auto-Detect Visitor OS for Primary Download CTA
+  const ua = navigator.userAgent || '';
+  const dlBtn = document.getElementById('primary-dl');
+  const dlLbl = document.getElementById('primary-dl-label');
+  if (/Windows/i.test(ua)) {
+    dlBtn.href = 'https://github.com/soul667/omnidesk/releases/latest/download/omnidesk-v0.1.0-x86_64-pc-windows-msvc.zip';
+    dlLbl.textContent = '下载 Windows 免安装包 (.exe .zip)';
+    dlLbl.setAttribute('data-zh', '下载 Windows 免安装包 (.exe .zip)');
+    dlLbl.setAttribute('data-en', 'Download for Windows (x64 .zip)');
+  } else if (/Mac OS X|Macintosh/i.test(ua)) {
+    dlBtn.href = 'https://github.com/soul667/omnidesk/releases/latest/download/omnidesk-v0.1.0-aarch64-apple-darwin.tar.gz';
+    dlLbl.textContent = '下载 macOS 安装包 (Apple Silicon)';
+    dlLbl.setAttribute('data-zh', '下载 macOS 安装包 (Apple Silicon)');
+    dlLbl.setAttribute('data-en', 'Download for macOS (Apple Silicon)');
   }
 
-  // 1-Click Copy Command
-  const copyBtn = document.getElementById('btn-copy');
-  copyBtn.onclick = async () => {
-    const txt = document.getElementById('boot-cmd').textContent;
-    try { await navigator.clipboard.writeText(txt); } catch (_) {}
-    const prev = copyBtn.textContent;
-    copyBtn.textContent = '✓';
-    setTimeout(() => { copyBtn.textContent = prev; }, 1200);
-  };
+  // 3. Scroll-Driven 3D Stage Leveling + Reveal + Animated Counters & Bars
+  const tiltStage = document.getElementById('tilt-stage');
+  function updateTilt() {
+    const sy = Math.min(340, Math.max(0, window.scrollY));
+    const prog = 1 - sy / 340;
+    const deg = (prog * 7.5).toFixed(2);
+    const sc = (1 - prog * 0.025).toFixed(4);
+    tiltStage.style.transform = `rotateX(${deg}deg) scale(${sc})`;
+  }
+  updateTilt();
+  window.addEventListener('scroll', updateTilt, { passive: true });
 
-  // Bilingual Toggle
-  let lang = 'zh';
-  document.getElementById('btn-lang').onclick = (e) => {
-    lang = lang === 'zh' ? 'en' : 'zh';
-    e.currentTarget.textContent = lang === 'zh' ? 'EN' : '中文';
-    for (const el of document.querySelectorAll('[data-zh]')) {
-      const val = el.getAttribute(`data-${lang}`);
-      if (val) el.textContent = val;
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      e.target.classList.add('in');
+      if (e.target.id === 'bars-trigger') {
+        for (const f of e.target.querySelectorAll('.bar-fill')) {
+          f.style.width = f.dataset.w;
+        }
+      }
+      const counter = e.target.querySelector('[data-count]');
+      if (counter && !counter.dataset.done) {
+        counter.dataset.done = '1';
+        const target = parseFloat(counter.dataset.count);
+        const suf = counter.dataset.suffix || '';
+        const decimals = counter.dataset.count.includes('.') ? 2 : 0;
+        const t0 = performance.now();
+        const step = (now) => {
+          const k = Math.min(1, (now - t0) / 850);
+          const ease = 1 - Math.pow(1 - k, 3);
+          counter.textContent = (target * ease).toFixed(decimals) + suf;
+          if (k < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
     }
-  };
+  }, { threshold: 0.16 });
 
-  // Interactive Monitor Tabs & Right-Side Quick-Dock Simulator
+  for (const el of document.querySelectorAll('.reveal')) io.observe(el);
+
+  // 4. Populate Dual-Row Infinite 21-Plugin Kinetic Marquee
+  const ROW1 = [
+    ['privacy.physical_curtain', '物理防窥黑屏', 'LUT 0.0'],
+    ['display.eco_idle_vrr', '智能静默降频', '15Hz / <1ms'],
+    ['transfer.file_drop_portal', '拖拽传文件', '直达下载目录'],
+    ['ai.shm_seqlock_tap', '零拷贝 AI 帧环', '4.1 µs mmap'],
+    ['input.macos_ime_switcher', '跨端中英秒切', '⌥Space / 双击⇧'],
+    ['security.trusted_ip_2fa', '陌生 IP 2FA 自动加白', 'RFC 6238'],
+    ['capture.lossless_snapshot', '原画无损截屏', '4:4:4 PNG'],
+    ['power.anti_sleep_keepalive', '多屏防休眠保活', 'Anti-DPMS'],
+    ['input.system_chord_guard', '系统组合键直发', 'Super / Alt+Tab'],
+    ['input.clipboard_bridge', '跨端双向剪贴板', '直输焦点窗口']
+  ];
+  const ROW2 = [
+    ['wasm.cursor_foveated_roi', 'WASM 光标焦点无损', '8.0 µs'],
+    ['wasm.user.center_code_roi', 'WASM 中心代码增强', '热加载 .wat'],
+    ['wasm.user.opt_top_corner_redact', 'WASM 右上通知打码', '编码前脱敏'],
+    ['wasm.user.edge_spotlight', 'WASM 底栏无损锁定', '热加载 .wat'],
+    ['wasm.cross_os_keymapper', 'WASM Cmd 映射 Ctrl', '0.9 µs'],
+    ['wasm.privacy_shield', 'WASM 隐私区域打码', '块马赛克'],
+    ['ai.visual_activity_digest', 'AI 零 Token 焦点感知', '62 µs'],
+    ['codec.simd_adaptive_qoi_lz4', 'AVX2 3B纯色 + QOI + LZ4', '0.11 ms'],
+    ['core.cursor_compositor', '硬件光标零延迟合成', '1.4 µs'],
+    ['vdisplay.linux.randr_hybrid', '动态虚拟扩展屏', '多端热创'],
+    ['capture.linux.x11_mit_shm', '每屏独立 MIT-SHM 直采', '0 Socket 拷贝']
+  ];
+
+  function fillMarquee(elId, items) {
+    const el = document.getElementById(elId);
+    const doubled = [...items, ...items];
+    el.innerHTML = doubled.map(([id, name, tag]) =>
+      `<div class="p-pill"><b>${name}</b><code>${id} · ${tag}</code></div>`
+    ).join('');
+  }
+  fillMarquee('mq-row-1', ROW1);
+  fillMarquee('mq-row-2', ROW2);
+
+  // 5. Interactive 3-Layer AI x Plugin Code Explorer
+  const LAYERS = [
+    {
+      file: 'examples/shm_zero_copy_ai_reader.py + MCP Tools',
+      metric: 'Read Latency: 4.1 µs · 7 Native MCP Tools',
+      code: `# 1. 外部 Python / RL / VLM 进程通过 /dev/shm 64B Seqlock 零拷贝直读 2K 原始桌面帧:
+with open("/dev/shm/omnidesk_mon_0.shm", "r+b") as f:
+    mm = mmap.mmap(f.fileno(), 0)
+    magic, seq1, mon_id, w, h, stride = struct.unpack_from("<8sQIIII", mm, 0)
+    bgra_view = memoryview(mm)[64 : 64 + h * stride]  # 0 拷贝、0 PNG 编码开销!
+
+# 2. 或由 Claude / Codex / Gemini 直接调用内置 7 工具 MCP 具身接口:
+POST http://127.0.0.1:9870/mcp -> "omnidesk_dx_mouse_act"
+{"monitor_id": 0, "instruction": "点击右上角确认按钮"}  # RTX 3090 28Hz 视觉点击 ~35ms`
+    },
+    {
+      file: 'plugins/opt_top_corner_redact.wat (免重新编译热加载)',
+      metric: 'Sandbox Overhead: 8.0 µs · Safe wasmi Engine',
+      code: `;; 放入 plugins/ 目录启动即自动挂载为微内核插件（opt_ 前缀默认关闭，UI 一键热开）
+(module
+  (import "omnidesk" "redact_rect" (func $redact_rect (param i32 i32 i32 i32 i32)))
+  (func (export "on_frame")
+    (param $mon_x i32) (param $mon_y i32) (param $w i32) (param $h i32)
+    (param $p4 i32) (param $p5 i32) (param $p6 i32) (param $p7 i32)
+    ;; 在编码出网前自动将右上角 400x132 消息通知区打码脱敏
+    (call $redact_rect (i32.sub (local.get $w) (i32.const 420))
+                       (i32.const 28) (i32.const 400) (i32.const 132) (i32.const 16))
+  )
+)`
+    },
+    {
+      file: 'practical_plugins.rs · 系统级热插拔插件总线',
+      metric: 'Hot-Swappable · Pin Any Plugin to Right Floating Dock',
+      code: `// 每一项实用能力都是带微秒级遥测探针的独立微内核节点，随时热开关或钉到右侧悬浮栏：
+kernel.register_telemetry_node("privacy.physical_curtain"); // 物理显示器 0.0 全黑防窥，远程照常亮
+kernel.register_telemetry_node("display.eco_idle_vrr");     // 静止 15Hz 省 75% CPU，动键鼠 <1ms 满帧
+kernel.register_telemetry_node("transfer.file_drop_portal");// 拖入画面直存 ~/下载/OmniDesk 并复制路径
+kernel.register_telemetry_node("power.anti_sleep_keepalive");// 阻止通宵跑训练时多屏 DPMS 休眠崩坏
+kernel.register_telemetry_node("input.macos_ime_switcher"); // ⌥Space / 双击 Shift / 悬浮键切远端中英`
+    }
+  ];
+
+  const lcodeBody = document.getElementById('lcode-body');
+  function selectLayer(idx) {
+    const item = LAYERS[idx] || LAYERS[0];
+    document.getElementById('lcode-file').textContent = item.file;
+    document.getElementById('lcode-metric').textContent = item.metric;
+    lcodeBody.style.opacity = '0.25';
+    setTimeout(() => {
+      lcodeBody.textContent = item.code;
+      lcodeBody.style.opacity = '1';
+    }, 90);
+  }
+  selectLayer(0);
+
+  for (const b of document.querySelectorAll('.ltab')) {
+    b.onclick = () => {
+      for (const x of document.querySelectorAll('.ltab')) x.classList.toggle('active', x === b);
+      selectLayer(parseInt(b.dataset.layer, 10));
+    };
+  }
+
+  // 6. Interactive 4-Monitor Studio + Right-Edge Quick-Dock Playground
   const MON_SCENES = [
     {
-      title: 'HDMI-0 · 2560×1440 (+0+1440) · 主屏 4:4:4 Lossless',
-      body: '$ ./omnidesk serve --bind 0.0.0.0:9870 --fps 60 --plugin-dir ./plugins\nINFO omnidesk_platform: Initialized Linux X11 MIT-SHM + RandR + XTest zero-copy backend\nINFO omnidesk_wasm: Loaded ./plugins/center_code_roi.wat & ./plugins/edge_spotlight.wat\nINFO omnidesk::server: Listening on http://0.0.0.0:9870 (4x 2560x1440 = 14.75 MP online)'
+      title: 'HDMI-0 · 2560×1440 (+0+1440) · 主屏 4:4:4 Bit-Exact Lossless',
+      body: '$ sudo apt install ./omnidesk_0.1.0_amd64.deb && omnidesk\nINFO omnidesk_platform: 4x 2560x1440 physical monitors pre-warmed via dedicated MIT-SHM (14.75 MP)\nINFO omnidesk_wasm: Hot-loaded 3 zero-recompile .wat plugins (8.0 µs filter chain)\nINFO omnidesk_ai: Zero-copy Seqlock ring active at /dev/shm/omnidesk_mon_{0..3}.shm + 7-tool MCP /mcp'
     },
     {
-      title: 'DP-4 · 2560×1440 (+2560+1440) · 训练监控副屏',
-      body: '[Proxy2Policy RL Trainer] step=142,800 | reward=0.942 | throughput=3,840 env_steps/s\nGPU 0 (NVIDIA RTX 3090): 19.4 / 24.0 GiB | dx-mouse daemon: 1.15 GiB (28Hz W8A8 ready)\nOmniDesk Eco-Idle VRR: background capture throttled to 15Hz (-75% CPU overhead)'
+      title: 'DP-4 · 2560×1440 (+2560+1440) · 强化学习训练监控副屏',
+      body: '[Proxy2Policy Trainer] step=148,200 | reward=0.951 | 40 CPU threads active\nGPU 0 (NVIDIA RTX 3090): 19.4 / 24.0 GiB | dx-mouse 28Hz visual daemon: READY\nOmniDesk Eco-Idle VRR: static monitor throttled to 15Hz (-75% CPU, <1ms input wake)'
     },
     {
-      title: 'DP-0 · 2560×1440 (+0+0) · 代码编辑器副屏',
-      body: 'pub const TILE_MODE_SOLID_RGB: u8 = 4;\n// 3-byte uniform tile fast-path + AVX2 256-bit dirty block scanner\n// Lossless 2560x1440 keyframe: 358.7 KB | 2% delta encode: 0.11 ms | bit_exact = true'
+      title: 'DP-0 · 2560×1440 (+0+0) · Rust 代码与架构副屏',
+      body: 'pub const TILE_MODE_SOLID_RGB: u8 = 4; // 3-byte uniform tile fast-path\n// 2560x1440 4:4:4 Lossless Keyframe: 358.7 KB | Balanced LZ4: 285.8 KB\n// 2% Typing Delta Encode: 0.11 ms | Lossless Roundtrip Bit-Exact: true'
     },
     {
-      title: 'DP-3 · 2560×1440 (+2560+0) · 论文与终端副屏',
-      body: '$ python3 examples/shm_zero_copy_ai_reader.py 3\nMapped /dev/shm/omnidesk_mon_3.shm (2560x1440 BGRA8, Seqlock v1)\nZero-copy frame #4092 read in 4.1 us (cursor_present=false, mean_luma=38)'
+      title: 'DP-3 · 2560×1440 (+2560+0) · AI 具身共享内存探针副屏',
+      body: '$ python3 examples/shm_zero_copy_ai_reader.py 3\nMapped /dev/shm/omnidesk_mon_3.shm (2560x1440 BGRA8, Seqlock v1)\nZero-copy frame #9412 read in 4.1 µs (mean_luma=38, contrast=18)'
     }
   ];
 
@@ -619,9 +1873,11 @@ INFO omnidesk::server: Listening on http://0.0.0.0:9870 (4x 2560x1440 = 14.75 MP
       for (const t of document.querySelectorAll('.m-tab')) t.classList.toggle('active', t === tab);
       const s = MON_SCENES[parseInt(tab.dataset.mon, 10)] || MON_SCENES[0];
       document.getElementById('mock-title').textContent = s.title;
-      document.getElementById('mock-body').textContent = s.body;
-      document.getElementById('mock-fps').textContent = '60 fps (瞬时唤醒)';
-      setTimeout(() => { document.getElementById('mock-fps').textContent = '15 fps (静默省电)'; }, 1800);
+      const bodyEl = document.getElementById('mock-body');
+      bodyEl.style.opacity = '0.3';
+      setTimeout(() => { bodyEl.textContent = s.body; bodyEl.style.opacity = '1'; }, 80);
+      document.getElementById('mock-fps').textContent = '60 fps · 瞬时满帧';
+      setTimeout(() => { document.getElementById('mock-fps').textContent = '15 fps · 静默省电'; }, 1800);
     };
   }
 
@@ -631,23 +1887,23 @@ INFO omnidesk::server: Listening on http://0.0.0.0:9870 (4x 2560x1440 = 14.75 MP
     { id: 'curtain', name: '物理黑屏', lbl: () => state.curtain ? '已黑' : '黑屏', on: () => state.curtain, click: () => {
       state.curtain = !state.curtain;
       document.getElementById('mock-curtain-note').textContent = state.curtain
-        ? '物理屏幕：已 0.0 全黑防窥（远程画面照常 100% 亮）'
-        : '物理屏幕：正常亮屏';
+        ? '物理显示器：0.0 全黑防窥中（远程画面照常 100% 亮）'
+        : '物理显示器：正常亮屏';
     }},
     { id: 'desktop', name: '显示桌面', lbl: () => '桌面', on: () => false, click: () => {
-      document.getElementById('mock-body').textContent = '[已发送 Super+D 显示桌面组合键] · 再次点击恢复全部窗口';
+      document.getElementById('mock-body').textContent = '[input.system_chord_guard] 已原子注入 Super+D 显示桌面组合键';
     }},
     { id: 'overview', name: '桌面触发', lbl: () => '概览', on: () => false, click: () => {
-      document.getElementById('mock-body').textContent = '[已触发 GNOME Activities / 工作区多窗概览视图]';
+      document.getElementById('mock-body').textContent = '[input.system_chord_guard] 已触发工作区多窗概览视图 (Activities / Mission Control)';
     }},
     { id: 'clip', name: '剪贴板', lbl: () => '剪贴', on: () => false, click: () => {
-      document.getElementById('mock-body').textContent = '[双向剪贴板已同步] 跨 Linux / macOS / Windows 读写或直接输入焦点窗口';
+      document.getElementById('mock-body').textContent = '[input.clipboard_bridge] 跨 Linux / macOS / Windows 双向剪贴板已同步';
     }},
     { id: 'snap', name: '无损截屏', lbl: () => '截屏', on: () => false, click: () => {
-      document.getElementById('mock-body').textContent = '[已导出 omnidesk_HDMI-0.png] 2560×1440 4:4:4 原画位精确无损截屏';
+      document.getElementById('mock-body').textContent = '[capture.lossless_snapshot] 已直出 omnidesk_HDMI-0.png (2560×1440 4:4:4 无损 PNG)';
     }},
     { id: 'term', name: '打开终端', lbl: () => '终端', on: () => false, click: () => {
-      document.getElementById('mock-body').textContent = '[已发送 Ctrl+Alt+T] 已在远端桌面启动新终端窗口';
+      document.getElementById('mock-body').textContent = '[input.system_chord_guard] 已发送 Ctrl+Alt+T 唤起远端新终端';
     }},
     { id: 'redact', name: '通知打码', lbl: () => '打码', on: () => state.redact, click: () => { state.redact = !state.redact; } }
   ];
@@ -673,7 +1929,7 @@ INFO omnidesk::server: Listening on http://0.0.0.0:9870 (4x 2560x1440 = 14.75 MP
     plus.className = 'mq-btn';
     plus.style.height = '24px';
     plus.textContent = '+';
-    plus.title = '自选添加/移除悬浮项';
+    plus.title = '自选增删悬浮插件';
     plus.onclick = (e) => {
       e.stopPropagation();
       pickerEl.classList.toggle('open');
@@ -698,8 +1954,125 @@ INFO omnidesk::server: Listening on http://0.0.0.0:9870 (4x 2560x1440 = 14.75 MP
       gridEl.appendChild(b);
     }
   }
-
   renderMockDock();
+
+  // 7. Copy Install Command & Bilingual Switch
+  const copyBtn = document.getElementById('btn-copy');
+  copyBtn.onclick = async () => {
+    const txt = document.getElementById('boot-cmd').textContent;
+    try { await navigator.clipboard.writeText(txt); } catch (_) {}
+    const prev = copyBtn.textContent;
+    copyBtn.textContent = '已复制 ✓';
+    setTimeout(() => { copyBtn.textContent = prev; }, 1400);
+  };
+
+  // 8. Scroll Progress Hairline + Autonomous Hero Kinetic Engine + Hot-Plug Bus Switchboard
+  const progBar = document.getElementById('scroll-progress');
+  window.addEventListener('scroll', () => {
+    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    progBar.style.width = `${Math.min(100, (window.scrollY / max) * 100).toFixed(1)}%`;
+  }, { passive: true });
+
+  // Autonomous 64x64 SIMD Dirty-Tile Pulses + AI Embodied Reticle + Pipeline Stepper
+  const tileOverlay = document.getElementById('tile-overlay');
+  const aiReticle = document.getElementById('ai-reticle');
+  const aiRing = document.getElementById('ai-ring');
+  const aiTag = document.getElementById('ai-tag');
+  const pipeNodes = Array.from(document.querySelectorAll('#pipe-strip .pipe-node'));
+  const SIMD_LABELS = ['SIMD 0.11ms', 'QOI 4:4:4', 'SOLID 3B', 'WASM 8.0µs', 'LZ4 DELTA'];
+  const AI_TARGETS = [
+    ['58%', '34%', 'AI · /dev/shm 4.1µs · ROI Lock'],
+    ['68%', '56%', 'AI · dx-mouse 28Hz · 35ms Act'],
+    ['46%', '62%', 'AI · MCP 7-Tool · Zero-Copy'],
+    ['64%', '42%', 'AI · Activity Digest · 62µs']
+  ];
+  let pipeIdx = 0, aiIdx = 0;
+
+  setInterval(() => {
+    if (document.hidden) return;
+    // Advance live plugin pipeline highlight
+    pipeNodes.forEach((n, idx) => n.classList.toggle('lit', idx === pipeIdx));
+    pipeIdx = (pipeIdx + 1) % pipeNodes.length;
+
+    // Spawn crisp 64x64 SIMD dirty-tile wireframe box inside studio screen
+    const box = document.createElement('div');
+    box.className = 'simd-box';
+    box.style.left = `${10 + Math.floor(Math.random() * 72)}%`;
+    box.style.top = `${18 + Math.floor(Math.random() * 56)}%`;
+    const tag = SIMD_LABELS[Math.floor(Math.random() * SIMD_LABELS.length)];
+    box.innerHTML = `<span>${tag}</span>`;
+    tileOverlay.appendChild(box);
+    setTimeout(() => box.remove(), 1350);
+  }, 680);
+
+  setInterval(() => {
+    if (document.hidden) return;
+    const [lx, ty, label] = AI_TARGETS[aiIdx % AI_TARGETS.length];
+    aiIdx++;
+    aiReticle.style.left = lx;
+    aiReticle.style.top = ty;
+    aiTag.textContent = label;
+    aiRing.classList.remove('ping');
+    void aiRing.offsetWidth;
+    aiRing.classList.add('ping');
+  }, 2400);
+
+  // Interactive AI x Plugin Hot-Swap Switchboard
+  const hpChips = Array.from(document.querySelectorAll('#hp-chips .hp-chip'));
+  const hpMeter = document.getElementById('hp-meter');
+  const pktAi = document.getElementById('pkt-ai');
+  const pulseAi = document.getElementById('pulse-ai');
+  const sinkAiRect = document.getElementById('sink-ai-rect');
+  const busCoreRect = document.getElementById('bus-core-rect');
+
+  function syncHotplugBus(clickedRole) {
+    let activeCount = 0;
+    let totalUs = 0;
+    let anyAi = false;
+    for (const c of hpChips) {
+      if (c.classList.contains('on')) {
+        activeCount++;
+        totalUs += parseFloat(c.dataset.us || '0');
+        if (c.dataset.role === 'ai') anyAi = true;
+      }
+    }
+    hpMeter.textContent = lang === 'zh'
+      ? `热挂载 ${activeCount}/${hpChips.length} 核心插件 · 总线耗时 ${totalUs.toFixed(1)} µs`
+      : `${activeCount}/${hpChips.length} Plugins Mounted · Bus Overhead ${totalUs.toFixed(1)} µs`;
+
+    if (pktAi) pktAi.style.opacity = anyAi ? '1' : '0.12';
+    if (pulseAi) pulseAi.style.opacity = anyAi ? '1' : '0.12';
+    if (sinkAiRect) sinkAiRect.setAttribute('stroke', anyAi ? 'rgba(255,255,255,0.36)' : 'rgba(255,255,255,0.1)');
+    if (busCoreRect) {
+      busCoreRect.setAttribute('stroke', '#ffffff');
+      setTimeout(() => busCoreRect.setAttribute('stroke', 'rgba(255,255,255,0.38)'), 240);
+    }
+
+    if (clickedRole === 'ai') selectLayer(0);
+    else if (clickedRole === 'wasm') selectLayer(1);
+    else if (clickedRole === 'sys') selectLayer(2);
+    const tabs = document.querySelectorAll('.ltab');
+    if (clickedRole === 'ai' && tabs[0]) { tabs.forEach((t, i) => t.classList.toggle('active', i === 0)); }
+    if (clickedRole === 'wasm' && tabs[1]) { tabs.forEach((t, i) => t.classList.toggle('active', i === 1)); }
+    if (clickedRole === 'sys' && tabs[2]) { tabs.forEach((t, i) => t.classList.toggle('active', i === 2)); }
+  }
+
+  for (const chip of hpChips) {
+    chip.onclick = () => {
+      chip.classList.toggle('on');
+      syncHotplugBus(chip.dataset.role);
+    };
+  }
+
+  let lang = 'zh';
+  document.getElementById('btn-lang').onclick = (e) => {
+    lang = lang === 'zh' ? 'en' : 'zh';
+    e.currentTarget.textContent = lang === 'zh' ? 'EN' : '中文';
+    for (const el of document.querySelectorAll('[data-zh]')) {
+      const val = el.getAttribute(`data-${lang}`);
+      if (val) el.textContent = val;
+    }
+  };
 })();
 </script>
 </body>

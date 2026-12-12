@@ -44,8 +44,8 @@ enum Commands {
     },
     /// View or update Password, TOTP secret, and Trusted Device IPs
     Auth {
-        #[arg(long, default_value = "omnidesk_security.json")]
-        security_config: PathBuf,
+        #[arg(long)]
+        security_config: Option<PathBuf>,
         #[arg(long)]
         allow_ip: Vec<String>,
         #[arg(long)]
@@ -86,7 +86,7 @@ async fn main() -> Result<()> {
     match cli.command.unwrap_or(Commands::Serve {
         bind: "0.0.0.0:9870".parse().unwrap(),
         fps: 60,
-        plugin_dir: Some(PathBuf::from("plugins")),
+        plugin_dir: None,
         security_config: None,
         allow_ip: vec![],
         password: None,
@@ -122,7 +122,9 @@ async fn main() -> Result<()> {
             set_password,
             rotate_secret,
         } => {
-            let guard = SecurityGuard::load_or_create(&security_config);
+            let sec_path = security_config
+                .unwrap_or_else(|| practical_plugins::resolve_config_file_path("omnidesk_security.json"));
+            let guard = SecurityGuard::load_or_create(&sec_path);
             if let Some(pw) = set_password {
                 guard.update_password(&pw)?;
             }

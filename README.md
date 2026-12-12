@@ -1,77 +1,80 @@
 # OmniDesk
 
-纯 Rust 构建的极简纯黑、全插件化、AI 原生跨平台（Linux / macOS / Windows）多屏远程桌面微内核引擎 · 在线体验与架构主页：https://soul667.github.io/omnidesk/
+纯 Rust 打造的极简纯黑、万物皆插件、原生为 AI Agent 而生的跨平台（Linux / macOS / Windows）多屏远程桌面微内核 · 在线动效主页：https://soul667.github.io/omnidesk/
 
 <details>
-<summary>🚀 一键编译与启动指南</summary>
+<summary>📦 免编译一键安装（Linux .deb / .rpm / macOS / Windows 预编译包）</summary>
 
 > [!TIP]
-> 生产部署与压测请务必开启 `--release`（已配置 Thin-LTO 与 `AVX2` / `NEON` 硬件矢量化加速）；Linux 编译仅需安装 `libxcb1-dev` 头文件。
+> GitHub Actions 已自动打包全平台预编译版本（内置全部 WASM 插件与 Linux `systemd` 用户自启服务），无需安装 Rust 工具链即可直接下载使用：https://github.com/soul667/omnidesk/releases/latest
 
-| 运行模式 | 命令 | 说明 |
+| 系统平台 | 安装方式 / 安装包 | 启动命令 |
 | :--- | :--- | :--- |
-| 远程桌面服务 | `cargo run --release -- serve --bind 0.0.0.0:9870 --fps 60 --plugin-dir ./plugins` | 启动多屏 Web 端与 HTTP MCP |
-| 门禁与口令管理 | `cargo run --release -- auth` | 查看当前 2FA 二维码密钥与信任 IP |
-| 实机性能基准 | `cargo run --release -- bench --iterations 40` | 多屏抓帧、SIMD 与编解码跑分 |
-| 标准 MCP 服务 | `cargo run --release -- mcp --plugin-dir ./plugins` | 大模型 Agent `stdio` 具身接入 |
+| Linux / macOS 一键脚本 | `curl -fsSL https://soul667.github.io/omnidesk/install.sh \| sh` | `omnidesk` |
+| Ubuntu / Debian | `sudo apt install ./omnidesk_0.1.0_amd64.deb` | `omnidesk` 或 `systemctl --user enable --now omnidesk` |
+| Fedora / RHEL | `sudo dnf install ./omnidesk-0.1.0-1.x86_64.rpm` | `omnidesk` |
+| 通用 Linux 便携包 | 解压 `omnidesk-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` | `./omnidesk` |
+| macOS (Apple Silicon) | 解压 `omnidesk-v0.1.0-aarch64-apple-darwin.tar.gz` | `./omnidesk` |
+| Windows (`x86_64`) | 解压 `omnidesk-v0.1.0-x86_64-pc-windows-msvc.zip` | 双击或执行 `omnidesk.exe` |
 
 > <details>
 > <summary>├─ 陌生 IP 首次「密码 + 2FA」登录自动永久加白</summary>
 >
-> 首次启动自动生成本机私密 `omnidesk_security.json`（已被 `.gitignore` 严格排除，初始默认密码 `omnidesk2026`）。陌生设备 IP 首次打开网页时输入密码与 6 位 RFC 6238 动态验证码，校验通过后该 IP 自动写入信任设备清单，后续同 IP 访问直接免输秒进。
+> 首次启动自动在 `~/.config/omnidesk/omnidesk_security.json`（源码目录运行时在当前目录，初始默认密码 `omnidesk2026`）生成安全门禁配置。可执行 `omnidesk auth` 查看当前 6 位 TOTP 验证码；陌生设备 IP 首次打开 `http://<主机IP>:9870` 验证通过后自动写入信任清单，后续免输秒进。
 >
 > </details>
 >
 > <details>
-> <summary>└─ 极简纯黑 UI 与右侧自选贴边悬浮栏</summary>
+> <summary>└─ 极简纯黑 UI 与右侧贴边自选插件悬浮栏</summary>
 >
-> 界面坚持零彩色干扰纯黑白灰阶与 `9px / 6px` 同心圆角几何：顶栏仅专注多屏毫秒级切换与帧率；右侧贴边悬浮组件默认集成「中英输入、物理黑屏防窥、显示桌面、桌面触发概览、双向剪贴板、无损截屏」，点击底部 `+` 或插件面板「+悬浮」即可自由增删与上下拖拽排序。
+> 界面采用零彩色干扰纯黑白灰阶与 `9px / 6px` 同心圆角几何：顶栏专注多屏毫秒级切换；右侧贴边悬浮组件默认钉选「中英输入、物理黑屏防窥、显示桌面、桌面触发概览、双向剪贴板、无损截屏」，点击底部 `+` 即可随时将任意高频插件钉入悬浮栏或拖拽排序。
 >
 > </details>
 
 </details>
 
 <details>
-<summary>⚡ 六大 Crate 微内核架构与性能特性</summary>
+<summary>⚡ 核心设计理念：AI × 插件化微内核与六大 Crate 架构</summary>
 
 | Crate 模块 | 核心职责 | 关键技术 |
 | :--- | :--- | :--- |
-| `omnidesk-core` | 帧缓冲池、SIMD 扫描与安全门禁 | 64B 对齐帧池 + AVX2/NEON + TOTP |
-| `omnidesk-platform` | Linux / macOS / Windows 跨端层 | MIT-SHM/RandR + CoreGraphics + Win32 |
-| `omnidesk-codecs` | 内容感知无损/弱网自适应编解码 | 3B 纯色块 + 4:4:4 QOI + 整包 LZ4 |
-| `omnidesk-wasm` | 免重编外部 `.wat` / `.wasm` 沙箱 | `wasmi` 微秒级像素打码与焦点增强 |
+| `omnidesk-core` | 帧缓冲池、SIMD 脏块与门禁 | 64B 对齐帧池 + AVX2/NEON + TOTP |
+| `omnidesk-platform` | Linux / macOS / Windows 采集层 | MIT-SHM/RandR 自愈 + Quartz + Win32 |
+| `omnidesk-codecs` | 内容感知 4:4:4 无损编解码 | 3B 纯色块快径 + L1 QOI + 整包 LZ4 |
+| `omnidesk-wasm` | 免重编外部 `.wat` / `.wasm` 沙箱 | `wasmi` 微秒级弹窗脱敏与焦点增强 |
 | `omnidesk-ai` | 零拷贝共享帧环、MCP 与视觉代操 | `/dev/shm` Seqlock + 7 工具 MCP + VLM |
-| `omnidesk-daemon` | 按需休眠调度器与极简 Web 工作台 | `0%` 闲置休眠 + `15Hz` 静默省电 + Axum |
+| `omnidesk-daemon` | 按需休眠调度器与 21 插件工作台 | `0%` 真休眠 + `15Hz` 静默省电 + Axum |
 
 > <details>
-> <summary>├─ 四屏 2560×1440（14.75 MP）实测表现</summary>
+> <summary>├─ 直击三大痛点：四屏 2560×1440（14.75 MP）实测表现</summary>
 >
-> 每块物理屏拥有独立 MIT-SHM 共享内存通道与动态 RandR 根窗口自愈能力；无人观看的副屏进入真休眠并自动收缩帧池内存（`0.00%` CPU），静止阅读超过 `2.2s` 自动切入 `15Hz` 静默降频，任意键鼠输入在 `<1ms` 内瞬时恢复 `60/120Hz` 满帧，2% 脏块增量编码仅需 `0.11 ms`。
+> 每块物理屏拥有独立 MIT-SHM 通道与 `0.25s` 动态 RandR 根几何自愈能力，彻底终结 DPMS 休眠唤醒 `1px` 黑线崩坏；无人观看副屏进入 `0.00%` 真休眠并自动收缩帧池内存，静止阅读 `2.2s` 切入 `15Hz` 省电模式，动键鼠 `<1ms` 瞬醒满帧，`2%` 脏块增量编码仅需 `0.11 ms`。
 >
 > </details>
 >
 > <details>
-> <summary>└─ 21 项热插拔实用插件开箱即用</summary>
+> <summary>└─ 万物皆可插件：21 项内置热插拔插件与零拷贝 AI 帧环</summary>
 >
-> 内置「物理防窥黑屏（硬件 LUT 压黑物理显示器而远程画面保持 100% 正常亮度，断连自动恢复）、拖拽传文件直达系统下载目录并自动复制路径、防休眠保活、跨端中英输入法秒切、系统组合键直发、原画 4:4:4 无损 PNG 截屏、中心代码无损增强、右上角通知弹窗打码」等 21 项插件，全部支持运行时热开关与微秒级耗时探针。
+> 物理防窥黑屏（硬件 LUT 压黑物理显示器而远程画面 100% 正常亮屏）、拖拽传文件直达下载目录、防休眠保活、跨端中英秒切、WASM 编码前弹窗打码全部解耦为独立微内核节点；外部 Python / RL / VLM 进程可通过 `python3 examples/shm_zero_copy_ai_reader.py 0` 在 `4.1 µs` 内零拷贝直读 `/dev/shm/omnidesk_mon_0.shm` 原始像素，或通过 `/mcp` 调度 `dx-mouse` 28Hz 视觉点击。
 >
 > </details>
 
 </details>
 
 <details>
-<summary>🤖 外部 Python / C++ AI 进程零拷贝读帧与 GitHub Pages</summary>
+<summary>🛠️ 从源码构建与压测（开发者模式）</summary>
 
-| 集成入口 | 路径 | 用途 |
+| 运行模式 | 命令 | 说明 |
 | :--- | :--- | :--- |
-| Python 零拷贝示例 | `examples/shm_zero_copy_ai_reader.py` | `mmap` 无锁读取 BGRA 原始帧 |
-| 自定义 WASM 插件 | `plugins/*.wat` | 放入目录启动自动热加载（`opt_` 前缀默认关闭） |
-| GitHub Pages 官网 | `docs/index.html` | 推送 `main` 分支由 GitHub Actions 自动部署 |
+| 启动服务 | `cargo run --release -- serve --bind 0.0.0.0:9870 --fps 60` | 启动多屏 Web 端与 HTTP MCP |
+| 口令与设备 | `cargo run --release -- auth` | 查看 2FA 密钥与信任设备 IP |
+| 实机跑分 | `cargo run --release -- bench --iterations 40` | 多屏抓帧、SIMD 与编解码基准 |
+| 本地打包 | `./scripts/package-linux.sh target/release/omnidesk 0.1.0 amd64 x86_64-unknown-linux-gnu dist` | 生成 `.deb` / `.rpm` / `.tar.gz` |
 
 > <details>
-> <summary>└─ 运行零拷贝共享内存读帧示例</summary>
+> <summary>└─ Linux 源码编译头文件依赖</summary>
 >
-> 在服务端运行期间执行 `python3 examples/shm_zero_copy_ai_reader.py 0`，即可在数微秒内通过 `/dev/shm/omnidesk_mon_0.shm` 的 64 字节 Seqlock 头无锁读取 `2560×1440` 原始桌面像素，零网络序列化开销。
+> 若需从源码编译，Ubuntu / Debian 仅需执行 `sudo apt install pkg-config libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxcb-xtest0-dev` 即可开启 Thin-LTO 与 `AVX2` 硬件矢量化构建。
 >
 > </details>
 

@@ -1,6 +1,8 @@
 use crate::capture_scheduler::MonitorCaptureScheduler;
 use crate::ime_plugin::{ImeSwitchMode, ImeSwitcherPlugin};
-use crate::practical_plugins::{PracticalPluginsHub, QuickDockPrefs};
+use crate::practical_plugins::{
+    resolve_config_file_path, resolve_default_plugin_dir, PracticalPluginsHub, QuickDockPrefs,
+};
 use crate::web_ui::STUDIO_HTML;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -1239,7 +1241,7 @@ pub fn build_app_state(
 
     let sec_path = security_config_path
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| std::path::PathBuf::from("omnidesk_security.json"));
+        .unwrap_or_else(|| resolve_config_file_path("omnidesk_security.json"));
     let security = SecurityGuard::load_or_create(&sec_path);
 
     let security_telemetry = PluginTelemetryNode::new(
@@ -1253,7 +1255,10 @@ pub fn build_app_state(
     kernel.register_telemetry_node(security_telemetry.clone());
 
     kernel.register_frame_filter(CursorOverlayPlugin::new(), true);
-    omnidesk_wasm::register_wasm_plugins(&kernel, plugin_dir)?;
+    let auto_plugin_dir = plugin_dir
+        .map(|p| p.to_path_buf())
+        .or_else(resolve_default_plugin_dir);
+    omnidesk_wasm::register_wasm_plugins(&kernel, auto_plugin_dir.as_deref())?;
 
     let digest_plugin = AiActivityDigestPlugin::new();
     let shm_tap = ShmFrameTapPlugin::new();

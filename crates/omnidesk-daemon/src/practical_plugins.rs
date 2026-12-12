@@ -135,7 +135,7 @@ impl PracticalPluginsHub {
         );
         kernel.register_telemetry_node(physical_curtain.clone());
 
-        let prefs_path = PathBuf::from("omnidesk_quick_dock.json");
+        let prefs_path = resolve_config_file_path("omnidesk_quick_dock.json");
         let initial_prefs = std::fs::read_to_string(&prefs_path)
             .ok()
             .and_then(|s| serde_json::from_str::<QuickDockPrefs>(&s).ok())
@@ -411,6 +411,53 @@ fn resolve_downloads_dir() -> PathBuf {
         return dl;
     }
     PathBuf::from("uploads")
+}
+
+/// Resolves user config files cleanly for both local dev checkouts and system `.deb`/`.rpm`/`.exe` installs!
+pub fn resolve_config_file_path(filename: &str) -> PathBuf {
+    let local = PathBuf::from(filename);
+    if local.exists() || Path::new("Cargo.toml").exists() {
+        return local;
+    }
+    let base_dir = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.trim().is_empty() {
+            Some(PathBuf::from(xdg).join("omnidesk"))
+        } else {
+            None
+        }
+    } else if cfg!(target_os = "windows") {
+        std::env::var("APPDATA")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|p| PathBuf::from(p).join("OmniDesk"))
+    } else {
+        std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|h| PathBuf::from(h).join(".config").join("omnidesk"))
+    };
+
+    if let Some(dir) = base_dir {
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return dir.join(filename);
+        }
+    }
+    local
+}
+
+/// Auto-discovers hot-loaded `.wat`/`.wasm` plugin directory across local dev, `.deb`/`.rpm`, and portable `.zip`/`.tar.gz`.
+pub fn resolve_default_plugin_dir() -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("plugins")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("plugins"));
+        }
+    }
+    if cfg!(unix) {
+        candidates.push(PathBuf::from("/usr/share/omnidesk/plugins"));
+        candidates.push(PathBuf::from("/usr/local/share/omnidesk/plugins"));
+    }
+    candidates.into_iter().find(|p| p.is_dir())
 }
 
 async fn pulse_os_keepalive() -> bool {

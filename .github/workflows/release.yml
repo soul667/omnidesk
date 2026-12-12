@@ -1,0 +1,149 @@
+name: Release Packages (.deb / .rpm / Linux / macOS / Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: Package Linux (.deb + .rpm + .tar.gz)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Packaging & X11 Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config rpm dpkg-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxcb-xtest0-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Release Binary
+        run: cargo build --release -p omnidesk-daemon
+
+      - name: Build .deb, .rpm & .tar.gz Installers
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="${{ inputs.tag || 'v0.1.0' }}"; fi
+          chmod +x scripts/package-linux.sh
+          ./scripts/package-linux.sh target/release/omnidesk "$TAG" amd64 x86_64-unknown-linux-gnu dist
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux-x86_64
+          path: dist/*
+
+  build-macos:
+    name: Package macOS (Apple Silicon arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build & Package macOS Bundle
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="${{ inputs.tag || 'v0.1.0' }}"; fi
+          cargo build --release -p omnidesk-daemon
+          STAGE="omnidesk-${TAG}-aarch64-apple-darwin"
+          mkdir -p "dist/${STAGE}/plugins"
+          cp target/release/omnidesk "dist/${STAGE}/omnidesk"
+          cp plugins/*.wat "dist/${STAGE}/plugins/"
+          cp README.md LICENSE "dist/${STAGE}/"
+          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          rm -rf "dist/${STAGE}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-macos-arm64
+          path: dist/*.tar.gz
+
+  build-windows:
+    name: Package Windows (x86_64 .exe .zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build & Package Windows Zip
+        shell: pwsh
+        run: |
+          $Tag = $env:GITHUB_REF_NAME
+          if (-not $Tag.StartsWith("v")) { $Tag = "${{ inputs.tag }}" }
+          if ([string]::IsNullOrEmpty($Tag)) { $Tag = "v0.1.0" }
+          cargo build --release -p omnidesk-daemon
+          $Stage = "omnidesk-$Tag-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force -Path "dist/$Stage/plugins" | Out-Null
+          Copy-Item "target/release/omnidesk.exe" "dist/$Stage/omnidesk.exe"
+          Copy-Item "plugins/*.wat" "dist/$Stage/plugins/"
+          Copy-Item "README.md", "LICENSE" "dist/$Stage/"
+          Compress-Archive -Path "dist/$Stage" -DestinationPath "dist/$Stage.zip" -Force
+          Remove-Item -Recurse -Force "dist/$Stage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows-x86_64
+          path: dist/*.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Resolve Target Tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ inputs.tag || 'v0.1.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "OmniDesk ${{ steps.meta.outputs.tag }}"
+          files: artifacts/*
+          generate_release_notes: true
+          body: |
+            ### Direct One-Line Linux / macOS Install
+            ```bash
+            curl -fsSL https://soul667.github.io/omnidesk/install.sh | sh
+            ```
+
+            ### Pre-Built Install Packages (No Rust Build Needed)
+            - **Ubuntu / Debian / Mint (`x86_64`)**: Download `omnidesk_*_amd64.deb` → `sudo apt install ./omnidesk_*_amd64.deb` → run `omnidesk` (or `systemctl --user enable --now omnidesk`)
+            - **Fedora / RHEL / Rocky / openSUSE (`x86_64`)**: Download `omnidesk-*.x86_64.rpm` → `sudo dnf install ./omnidesk-*.x86_64.rpm`
+            - **Universal Linux (`Arch / NixOS / Portable`)**: Extract `omnidesk-*-x86_64-unknown-linux-gnu.tar.gz` → `./omnidesk`
+            - **macOS (`Apple Silicon M1–M4`)**: Extract `omnidesk-*-aarch64-apple-darwin.tar.gz` → `./omnidesk`
+            - **Windows (`x86_64`)**: Extract `omnidesk-*-x86_64-pc-windows-msvc.zip` → run `omnidesk.exe`
