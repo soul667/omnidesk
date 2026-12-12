@@ -1,0 +1,15 @@
+[package]
+name = "omnidesk-codecs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+omnidesk-core = { path = "../omnidesk-core" }
+anyhow.workspace = true
+bytes.workspace = true
+lz4_flex.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

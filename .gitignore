@@ -1,0 +1,15 @@
+# Build artifacts & local RAM target override
+/target/
+/.cargo/config.toml
+/omnidesk
+/omnidesk.exe
+
+# Local runtime secrets, device allowlist & user UI preferences (NEVER commit!)
+/omnidesk_security.json
+/omnidesk_quick_dock.json
+/uploads/
+
+# OS & editor files
+.DS_Store
+*.log
+*.swp

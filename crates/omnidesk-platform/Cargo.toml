@@ -1,0 +1,16 @@
+[package]
+name = "omnidesk-platform"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+omnidesk-core = { path = "../omnidesk-core" }
+anyhow.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb.workspace = true

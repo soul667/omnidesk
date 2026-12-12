@@ -1,0 +1,1333 @@
+use crate::capture_scheduler::MonitorCaptureScheduler;
+use crate::ime_plugin::{ImeSwitchMode, ImeSwitcherPlugin};
+use crate::practical_plugins::{PracticalPluginsHub, QuickDockPrefs};
+use crate::web_ui::STUDIO_HTML;
+use axum::body::{Body, Bytes};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use omnidesk_ai::{
+    encode_frame_jpeg_bytes, encode_frame_png_bytes, shm_path_for_monitor, AiActivityDigestPlugin,
+    AiBridgeClient, JsonRpcRequest, McpServiceContext, ShmFrameTapPlugin,
+};
+use omnidesk_codecs::{probe_hardware_encoders, HwEncoderCapability, SimdAdaptiveTileCodec};
+use omnidesk_core::{
+    canonical_ip, is_loopback_ip, render_qr_svg, scan_dirty_tiles, CaptureBackend, CodecPlugin,
+    CursorOverlayPlugin, FrameEnvelope, InputEvent, InputInjectorBackend, MonitorId,
+    NetQualityProfile, OmniKernel, PluginKind, PluginTelemetryNode, SecurityGuard,
+    VirtualDisplayBackend, VirtualMonitorSpec, DEFAULT_INITIAL_PASSWORD,
+};
+use parking_lot::RwLock;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
+use tower_http::cors::CorsLayer;
+use tracing::info;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub os_name: &'static str,
+    pub kernel: Arc<OmniKernel>,
+    pub security: Arc<SecurityGuard>,
+    pub security_telemetry: Arc<PluginTelemetryNode>,
+    pub scheduler: Arc<MonitorCaptureScheduler>,
+    pub capture: Arc<dyn CaptureBackend>,
+    pub virtual_display: Arc<dyn VirtualDisplayBackend>,
+    pub input: Arc<dyn InputInjectorBackend>,
+    pub shm_tap: Arc<ShmFrameTapPlugin>,
+    pub digest_plugin: Arc<AiActivityDigestPlugin>,
+    pub ai_bridge: AiBridgeClient,
+    pub mcp_ctx: McpServiceContext,
+    pub codec_telemetry: Arc<PluginTelemetryNode>,
+    pub ime_plugin: Arc<ImeSwitcherPlugin>,
+    pub practical: Arc<PracticalPluginsHub>,
+    pub clipboard_telemetry: Arc<PluginTelemetryNode>,
+    pub clipboard_cache: Arc<RwLock<String>>,
+    pub thumb_cache: Arc<RwLock<HashMap<MonitorId, (Instant, bytes::Bytes)>>>,
+    pub hw_caps: HwEncoderCapability,
+}
+
+pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Result<()> {
+    let cfg = state.security.config_snapshot();
+    info!(
+        "OmniDesk Device Auth ready: TOTP 2FA={}, Trusted IPs={}",
+        cfg.totp_enabled,
+        cfg.trusted_devices.len()
+    );
+
+    let app = Router::new()
+        .route("/", get(index_html))
+        .route("/api/auth/status", get(api_auth_status))
+        .route("/api/auth/login", post(api_auth_login))
+        .route("/api/auth/logout", post(api_auth_logout))
+        .route("/api/security/overview", get(api_security_overview))
+        .route("/api/security/password", post(api_security_password))
+        .route("/api/security/flags", post(api_security_flags))
+        .route("/api/security/device", post(api_security_device))
+        .route("/api/security/rotate-totp", post(api_security_rotate_totp))
+        .route("/api/stream/settings", post(api_stream_settings))
+        .route("/api/status", get(api_status))
+        .route("/api/monitors", get(api_monitors))
+        .route("/api/monitors/:monitor_id/thumb", get(api_monitor_thumb))
+        .route("/api/virtual-monitors", post(api_create_virtual_monitor))
+        .route(
+            "/api/virtual-monitors/:name",
+            delete(api_delete_virtual_monitor),
+        )
+        .route("/api/plugins", get(api_list_plugins))
+        .route("/api/plugins/:id/toggle", post(api_toggle_plugin))
+        .route("/api/plugins/:id/config", post(api_config_plugin))
+        .route("/api/plugins/snapshot/:monitor_id", get(api_plugin_snapshot))
+        .route("/api/plugins/chord", post(api_plugin_chord))
+        .route(
+            "/api/plugins/quick-dock",
+            get(api_quick_dock_get).post(api_quick_dock_set),
+        )
+        .route(
+            "/api/plugins/files",
+            get(api_plugin_files_list).post(api_plugin_file_upload),
+        )
+        .route("/api/plugins/files/:name", get(api_plugin_file_download))
+        .route("/api/ime/status", get(api_ime_status))
+        .route("/api/ime/switch", post(api_ime_switch))
+        .route("/api/clipboard", get(api_clipboard_get).post(api_clipboard_set))
+        .route("/api/ai/dx-mouse", post(api_dx_mouse_act))
+        .route("/api/ai/vlm", post(api_vlm_inspect))
+        .route("/mcp", post(api_mcp_rpc))
+        .route("/ws/stream/:monitor_id", get(ws_stream_monitor))
+        .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            trusted_ip_middleware,
+        ))
+        .layer(CorsLayer::permissive())
+        .with_state(state);
+
+    info!("OmniDesk Studio (TCP_NODELAY) listening on http://{}", bind);
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .tcp_nodelay(true)
+    .await?;
+    Ok(())
+}
+
+/// Stranger IPs may load `/` and `/api/auth/*` to complete Password + 2FA login;
+/// once verified, their IP is added to `trusted_devices` and enters directly without re-prompting.
+async fn trusted_ip_middleware(
+    State(st): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    let t0 = Instant::now();
+    let peer_ip = canonical_ip(peer_addr.ip());
+    let path = req.uri().path();
+
+    if path == "/" || path.starts_with("/api/auth/") {
+        st.security_telemetry
+            .record_ok(t0.elapsed().as_micros() as u64);
+        return next.run(req).await;
+    }
+
+    if !st.security.is_ip_trusted(peer_ip) {
+        st.security_telemetry
+            .record_ok(t0.elapsed().as_micros() as u64);
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "ok": false,
+                "requires_login": true,
+                "client_ip": peer_ip.to_string(),
+                "message": "Unfamiliar IP requires Password + 2FA login"
+            })),
+        )
+            .into_response();
+    }
+
+    st.security_telemetry
+        .record_ok(t0.elapsed().as_micros() as u64);
+    next.run(req).await
+}
+
+async fn index_html() -> Html<&'static str> {
+    Html(STUDIO_HTML)
+}
+
+async fn api_auth_status(
+    State(st): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+) -> Json<Value> {
+    let ip = canonical_ip(peer_addr.ip());
+    let trusted = st.security.is_ip_trusted(ip);
+    let cfg = st.security.config_snapshot();
+    Json(json!({
+        "ip": ip.to_string(),
+        "is_loopback": is_loopback_ip(ip),
+        "authenticated": trusted,
+        "totp_enabled": cfg.totp_enabled,
+    }))
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    password: String,
+    code: String,
+}
+
+async fn api_auth_login(
+    State(st): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<LoginReq>,
+) -> Response {
+    let ip = canonical_ip(peer_addr.ip());
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("Browser");
+
+    match st
+        .security
+        .authenticate_and_whitelist_ip(ip, &req.password, &req.code, ua)
+    {
+        Ok(device) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "device": device })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_auth_logout(
+    State(st): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+) -> Json<Value> {
+    let ip = canonical_ip(peer_addr.ip()).to_string();
+    let _ = st.security.remove_trusted_ip(&ip);
+    Json(json!({ "ok": true, "removed_ip": ip }))
+}
+
+async fn api_security_overview(
+    State(st): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+) -> Json<Value> {
+    let viewer_ip = canonical_ip(peer_addr.ip()).to_string();
+    let cfg = st.security.config_snapshot();
+    let uri = st.security.otpauth_uri();
+    let qr_svg = render_qr_svg(&uri, "#09090b", "#ffffff").unwrap_or_default();
+    let online_set = st.security.online_ips_set();
+
+    let devices: Vec<Value> = cfg
+        .trusted_devices
+        .iter()
+        .map(|d| {
+            json!({
+                "ip": d.ip,
+                "platform_tag": d.platform_tag,
+                "auth_method": d.auth_method,
+                "first_seen_unix": d.first_seen_unix,
+                "last_seen_unix": d.last_seen_unix,
+                "connect_count": d.connect_count,
+                "is_self": d.ip == viewer_ip,
+                "is_online": online_set.contains(&d.ip),
+            })
+        })
+        .collect();
+
+    let pending: Vec<Value> = st
+        .security
+        .pending_stranger_ips()
+        .into_iter()
+        .map(|(ip, ts)| json!({ "ip": ip, "last_seen_unix": ts }))
+        .collect();
+
+    Json(json!({
+        "your_ip": viewer_ip,
+        "total_connected_devices": devices.len(),
+        "online_devices_count": online_set.len(),
+        "totp_enabled": cfg.totp_enabled,
+        "require_auth_on_loopback": cfg.require_auth_on_loopback,
+        "is_default_password": cfg.is_default_password,
+        "default_password_hint": if cfg.is_default_password { Some(DEFAULT_INITIAL_PASSWORD) } else { None },
+        "totp_secret_base32": cfg.totp_secret_base32,
+        "otpauth_uri": uri,
+        "totp_qr_svg": qr_svg,
+        "trusted_devices": devices,
+        "pending_stranger_ips": pending,
+    }))
+}
+
+#[derive(Deserialize)]
+struct UpdatePasswordReq {
+    new_password: String,
+}
+
+async fn api_security_password(
+    State(st): State<AppState>,
+    Json(req): Json<UpdatePasswordReq>,
+) -> impl IntoResponse {
+    match st.security.update_password(&req.new_password) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct SecurityFlagsReq {
+    totp_enabled: Option<bool>,
+    require_auth_on_loopback: Option<bool>,
+}
+
+async fn api_security_flags(
+    State(st): State<AppState>,
+    Json(req): Json<SecurityFlagsReq>,
+) -> Json<Value> {
+    match st
+        .security
+        .update_flags(req.totp_enabled, req.require_auth_on_loopback)
+    {
+        Ok(()) => Json(json!({ "ok": true })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
+#[derive(Deserialize)]
+struct DeviceIpOpReq {
+    op: String,
+    ip: String,
+}
+
+async fn api_security_device(
+    State(st): State<AppState>,
+    Json(req): Json<DeviceIpOpReq>,
+) -> impl IntoResponse {
+    let res = match req.op.as_str() {
+        "add" => st.security.manual_add_ip(&req.ip),
+        "remove" => st.security.remove_trusted_ip(&req.ip),
+        other => Err(anyhow::anyhow!("unknown op '{other}'")),
+    };
+    match res {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn api_security_rotate_totp(State(st): State<AppState>) -> Json<Value> {
+    match st.security.rotate_totp_secret() {
+        Ok(secret) => Json(json!({ "ok": true, "totp_secret_base32": secret })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
+#[derive(Deserialize)]
+struct StreamSettingsReq {
+    fps: u32,
+}
+
+async fn api_stream_settings(
+    State(st): State<AppState>,
+    Json(req): Json<StreamSettingsReq>,
+) -> Json<Value> {
+    st.scheduler.set_target_fps(req.fps);
+    Json(json!({ "ok": true, "target_fps": st.scheduler.target_fps() }))
+}
+
+async fn api_status(State(st): State<AppState>) -> Json<Value> {
+    let (reused, allocated, cached) = st.kernel.frame_pool.stats();
+    let dx_ready = st
+        .ai_bridge
+        .dx_mouse_status()
+        .await
+        .map(|v| v.get("status").and_then(|s| s.as_str()) == Some("ready"))
+        .unwrap_or(false);
+
+    let simd_backend = {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if std::arch::is_x86_feature_detected!("avx2") {
+                "AVX2 256-bit"
+            } else {
+                "u64-wide"
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            "NEON 128-bit"
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        {
+            "u64-wide"
+        }
+    };
+
+    Json(json!({
+        "os": st.os_name,
+        "arch": std::env::consts::ARCH,
+        "simd_backend": simd_backend,
+        "target_fps": st.scheduler.target_fps(),
+        "active_viewers": st.scheduler.active_viewer_counts(),
+        "frame_pool": {
+            "reused": reused,
+            "allocated": allocated,
+            "free_cached": cached,
+        },
+        "hardware_encoders": st.hw_caps,
+        "dx_mouse_ready": dx_ready,
+        "mcp_http_endpoint": "/mcp",
+    }))
+}
+
+async fn api_monitors(State(st): State<AppState>) -> Json<Value> {
+    st.scheduler.sync_monitor_workers();
+    let monitors = st.kernel.monitors();
+    let digests = st.digest_plugin.snapshot();
+    let shm_paths = st.shm_tap.active_paths();
+    let viewers = st.scheduler.active_viewer_counts();
+
+    let items: Vec<Value> = monitors
+        .iter()
+        .map(|m| {
+            json!({
+                "monitor": m,
+                "active_viewers": viewers.get(&m.id).copied().unwrap_or(0),
+                "shm_path": shm_paths.get(&m.id).cloned().unwrap_or_else(|| shm_path_for_monitor(m.id).display().to_string()),
+                "ai_digest": digests.get(&m.id),
+            })
+        })
+        .collect();
+
+    Json(json!({ "monitors": items }))
+}
+
+async fn api_monitor_thumb(
+    State(st): State<AppState>,
+    Path(monitor_id): Path<MonitorId>,
+) -> Response {
+    {
+        let cache = st.thumb_cache.read();
+        if let Some((ts, ref jpeg)) = cache.get(&monitor_id) {
+            if ts.elapsed().as_millis() < 1100 {
+                return (
+                    StatusCode::OK,
+                    [
+                        (header::CONTENT_TYPE, "image/jpeg"),
+                        (header::CACHE_CONTROL, "no-store, max-age=0"),
+                    ],
+                    jpeg.clone(),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    let frame_res = if let Some(cached) = st
+        .kernel
+        .latest_frame(monitor_id)
+        .filter(|f| FrameEnvelope::now_us().saturating_sub(f.capture_ts_us) <= 1_500_000)
+    {
+        Ok(cached)
+    } else {
+        let cap = st.capture.clone();
+        let pool = st.kernel.frame_pool.clone();
+        match tokio::task::spawn_blocking(move || cap.capture_monitor(monitor_id, &pool)).await {
+            Ok(Ok(f)) => Ok(Arc::new(f)),
+            Ok(Err(e)) => Err(e),
+            Err(e) => Err(anyhow::anyhow!("join error: {e}")),
+        }
+    };
+
+    let frame = match frame_res {
+        Ok(f) => f,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let encoded =
+        tokio::task::spawn_blocking(move || encode_frame_jpeg_bytes(&frame, None, 360, 74)).await;
+    match encoded {
+        Ok(Ok((jpeg_bytes, _, _))) => {
+            let shared = bytes::Bytes::from(jpeg_bytes);
+            st.thumb_cache
+                .write()
+                .insert(monitor_id, (Instant::now(), shared.clone()));
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "image/jpeg"),
+                    (header::CACHE_CONTROL, "no-store, max-age=0"),
+                ],
+                shared,
+            )
+                .into_response()
+        }
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ClipboardSetReq {
+    text: String,
+    #[serde(default)]
+    type_into_focus: bool,
+}
+
+async fn api_clipboard_get(State(st): State<AppState>) -> impl IntoResponse {
+    if !st.clipboard_telemetry.enabled.load(Ordering::Relaxed) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": "剪贴板桥接插件已关闭" })),
+        );
+    }
+    let t0 = Instant::now();
+    let text = read_os_clipboard()
+        .await
+        .unwrap_or_else(|| st.clipboard_cache.read().clone());
+    *st.clipboard_cache.write() = text.clone();
+    st.clipboard_telemetry
+        .record_ok(t0.elapsed().as_micros() as u64);
+    (StatusCode::OK, Json(json!({ "ok": true, "text": text })))
+}
+
+async fn api_clipboard_set(
+    State(st): State<AppState>,
+    Json(req): Json<ClipboardSetReq>,
+) -> impl IntoResponse {
+    if !st.clipboard_telemetry.enabled.load(Ordering::Relaxed) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": "剪贴板桥接插件已关闭" })),
+        );
+    }
+    let t0 = Instant::now();
+    *st.clipboard_cache.write() = req.text.clone();
+    let synced_os = write_os_clipboard(&req.text).await;
+
+    if req.type_into_focus && !req.text.is_empty() {
+        let mut ev = InputEvent::Text {
+            text: req.text.clone(),
+        };
+        if st.kernel.run_input_filters(&mut ev) {
+            let _ = st.input.inject(&ev, &st.kernel.monitors());
+        }
+    }
+
+    st.clipboard_telemetry
+        .record_ok(t0.elapsed().as_micros() as u64);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "synced_os": synced_os,
+            "chars": req.text.chars().count(),
+        })),
+    )
+}
+
+async fn read_os_clipboard() -> Option<String> {
+    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("pbpaste", &[])]
+    } else if cfg!(target_os = "windows") {
+        &[("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"])]
+    } else {
+        &[
+            ("xsel", &["-ob"]),
+            ("xclip", &["-selection", "clipboard", "-o"]),
+            ("wl-paste", &["-n"]),
+        ]
+    };
+
+    for (bin, args) in candidates {
+        let mut cmd = tokio::process::Command::new(bin);
+        cmd.args(*args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_millis(550), cmd.output()).await {
+            if out.status.success() {
+                return Some(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+        }
+    }
+    None
+}
+
+async fn write_os_clipboard(text: &str) -> bool {
+    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("pbcopy", &[])]
+    } else if cfg!(target_os = "windows") {
+        &[("clip", &[])]
+    } else {
+        &[
+            ("xsel", &["-ib"]),
+            ("xclip", &["-selection", "clipboard", "-i"]),
+            ("wl-copy", &[]),
+        ]
+    };
+
+    for (bin, args) in candidates {
+        let mut cmd = tokio::process::Command::new(bin);
+        cmd.args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let Ok(mut child) = cmd.spawn() else {
+            continue;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+            drop(stdin);
+        }
+        if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_millis(550), child.wait()).await
+        {
+            if status.success() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+async fn api_create_virtual_monitor(
+    State(st): State<AppState>,
+    Json(spec): Json<VirtualMonitorSpec>,
+) -> impl IntoResponse {
+    match st.virtual_display.create_virtual_monitor(spec) {
+        Ok(info) => {
+            st.scheduler.sync_monitor_workers();
+            (StatusCode::OK, Json(json!({ "ok": true, "monitor": info })))
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn api_delete_virtual_monitor(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    match st.virtual_display.remove_virtual_monitor(&name) {
+        Ok(()) => {
+            st.scheduler.sync_monitor_workers();
+            (StatusCode::OK, Json(json!({ "ok": true })))
+        }
+        Err(e) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn api_list_plugins(State(st): State<AppState>) -> Json<Value> {
+    Json(json!({ "plugins": st.kernel.list_plugins() }))
+}
+
+#[derive(Deserialize)]
+struct ToggleReq {
+    enabled: bool,
+}
+
+async fn api_toggle_plugin(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ToggleReq>,
+) -> Json<Value> {
+    let ok = st.kernel.set_plugin_enabled(&id, req.enabled);
+    if id == "privacy.physical_curtain" {
+        st.practical.sync_physical_curtain(
+            &st.kernel.monitors(),
+            st.scheduler.total_active_viewers() > 0,
+        );
+    }
+    Json(json!({ "ok": ok, "id": id, "enabled": req.enabled }))
+}
+
+async fn api_plugin_snapshot(
+    State(st): State<AppState>,
+    Path(monitor_id): Path<MonitorId>,
+) -> Response {
+    if !st.practical.lossless_snapshot.enabled.load(Ordering::Relaxed) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": "原画截屏插件已停用" })),
+        )
+            .into_response();
+    }
+    let t0 = Instant::now();
+    let cap = st.capture.clone();
+    let pool = st.kernel.frame_pool.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let frame = cap.capture_monitor(monitor_id, &pool)?;
+        let mon_name = frame.monitor.name.clone();
+        let png = encode_frame_png_bytes(&frame)?;
+        Ok::<_, anyhow::Error>((mon_name, png))
+    })
+    .await;
+
+    match res {
+        Ok(Ok((mon_name, png))) => {
+            st.practical
+                .lossless_snapshot
+                .record_ok(t0.elapsed().as_micros() as u64);
+            let fname = format!("omnidesk_{}.png", mon_name);
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "image/png".to_string()),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"{fname}\""),
+                    ),
+                ],
+                png,
+            )
+                .into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ChordReq {
+    chord: String,
+}
+
+async fn api_plugin_chord(
+    State(st): State<AppState>,
+    Json(req): Json<ChordReq>,
+) -> impl IntoResponse {
+    st.scheduler.notify_user_activity(None);
+    match st
+        .practical
+        .dispatch_chord(&req.chord, &st.input, &st.kernel.monitors())
+    {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn api_plugin_files_list(State(st): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "ok": true,
+        "drop_dir": st.practical.drop_dir.display().to_string(),
+        "files": st.practical.list_files(),
+    }))
+}
+
+async fn api_quick_dock_get(State(st): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "ok": true,
+        "prefs": st.practical.get_quick_dock_prefs(),
+    }))
+}
+
+async fn api_quick_dock_set(
+    State(st): State<AppState>,
+    Json(prefs): Json<QuickDockPrefs>,
+) -> Json<Value> {
+    let saved = st.practical.save_quick_dock_prefs(prefs);
+    Json(json!({ "ok": true, "prefs": saved }))
+}
+
+async fn api_plugin_file_upload(
+    State(st): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> impl IntoResponse {
+    let raw_name = params
+        .get("name")
+        .cloned()
+        .unwrap_or_else(|| "upload.bin".to_string());
+    let copy_path = params.get("copy_path").map(|v| v == "1").unwrap_or(true);
+    let prac = st.practical.clone();
+    let res = tokio::task::spawn_blocking(move || prac.save_dropped_file(&raw_name, &body)).await;
+    match res {
+        Ok(Ok(item)) => {
+            if copy_path {
+                *st.clipboard_cache.write() = item.path.clone();
+                let _ = write_os_clipboard(&item.path).await;
+            }
+            (StatusCode::OK, Json(json!({ "ok": true, "file": item })))
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn api_plugin_file_download(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    match st.practical.read_file_bytes(&name) {
+        Ok((clean_name, bytes)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{clean_name}\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_config_plugin(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(cfg): Json<Value>,
+) -> Json<Value> {
+    let ok = st.kernel.update_plugin_config(&id, cfg);
+    Json(json!({ "ok": ok, "id": id }))
+}
+
+#[derive(Deserialize)]
+struct ImeSwitchReq {
+    #[serde(default = "default_ime_mode")]
+    mode: ImeSwitchMode,
+}
+
+fn default_ime_mode() -> ImeSwitchMode {
+    ImeSwitchMode::Toggle
+}
+
+async fn api_ime_status(State(st): State<AppState>) -> Json<Value> {
+    Json(serde_json::to_value(st.ime_plugin.status()).unwrap())
+}
+
+async fn api_ime_switch(
+    State(st): State<AppState>,
+    Json(req): Json<ImeSwitchReq>,
+) -> impl IntoResponse {
+    match st
+        .ime_plugin
+        .switch(req.mode, &st.input, &st.kernel.monitors())
+    {
+        Ok(snap) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "ime": snap })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string(), "ime": st.ime_plugin.status() })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct DxActReq {
+    monitor_id: MonitorId,
+    instruction: String,
+    #[serde(default = "default_fires")]
+    max_fires: u32,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+fn default_fires() -> u32 {
+    40
+}
+
+async fn api_dx_mouse_act(State(st): State<AppState>, Json(req): Json<DxActReq>) -> Json<Value> {
+    let monitors = st.kernel.monitors();
+    let Some(mon) = monitors.iter().find(|m| m.id == req.monitor_id) else {
+        return Json(json!({ "ok": false, "error": "monitor not found" }));
+    };
+    match st
+        .ai_bridge
+        .dx_mouse_act(&req.instruction, mon, req.max_fires, req.dry_run)
+        .await
+    {
+        Ok(res) => Json(res),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
+#[derive(Deserialize)]
+struct VlmReq {
+    monitor_id: MonitorId,
+    prompt: String,
+    model: Option<String>,
+}
+
+async fn api_vlm_inspect(State(st): State<AppState>, Json(req): Json<VlmReq>) -> Json<Value> {
+    let fresh_cached = st
+        .kernel
+        .latest_frame(req.monitor_id)
+        .filter(|f| FrameEnvelope::now_us().saturating_sub(f.capture_ts_us) <= 1_500_000);
+    let frame = match fresh_cached {
+        Some(f) => f,
+        None => match st
+            .capture
+            .capture_monitor(req.monitor_id, &st.kernel.frame_pool)
+        {
+            Ok(raw) => Arc::new(raw),
+            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
+        },
+    };
+    match st
+        .ai_bridge
+        .vlm_inspect_frame(&frame, &req.prompt, req.model.as_deref())
+        .await
+    {
+        Ok(answer) => Json(json!({ "ok": true, "answer": answer })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
+async fn api_mcp_rpc(
+    State(st): State<AppState>,
+    Json(req): Json<JsonRpcRequest>,
+) -> impl IntoResponse {
+    match st.mcp_ctx.handle_rpc(req).await {
+        Some(resp) => (StatusCode::OK, Json(serde_json::to_value(resp).unwrap())),
+        None => (StatusCode::ACCEPTED, Json(json!({}))),
+    }
+}
+
+async fn ws_stream_monitor(
+    ws: WebSocketUpgrade,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(monitor_id): Path<MonitorId>,
+    Query(params): Query<HashMap<String, String>>,
+    State(st): State<AppState>,
+) -> impl IntoResponse {
+    let profile = match params.get("quality").map(|s| s.as_str()) {
+        Some("adaptive") => NetQualityProfile::Balanced,
+        Some("lowbw") => NetQualityProfile::LowBandwidth,
+        _ => NetQualityProfile::Lossless,
+    };
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let peer_ip = canonical_ip(peer_addr.ip());
+    ws.on_upgrade(move |socket| handle_monitor_ws(socket, peer_ip, ua, monitor_id, profile, st))
+}
+
+async fn handle_monitor_ws(
+    mut socket: WebSocket,
+    peer_ip: std::net::IpAddr,
+    ua: String,
+    monitor_id: MonitorId,
+    initial_profile: NetQualityProfile,
+    st: AppState,
+) {
+    let _online_guard = st.security.mark_stream_active(peer_ip, &ua);
+    let viewer_guard = st.scheduler.acquire_viewer(monitor_id);
+    st.practical.sync_physical_curtain(&st.kernel.monitors(), true);
+    let mut rx = st.kernel.subscribe_monitor(monitor_id);
+
+    let mut current_profile = initial_profile;
+    let force_kf = Arc::new(AtomicBool::new(true));
+    let mut prev_sent: Option<Arc<FrameEnvelope>> = None;
+    let mut in_flight: VecDeque<(u32, Instant)> = VecDeque::with_capacity(8);
+    let mut ewma_rtt_ms: f64 = 0.0;
+    let mut last_encode_us: u64 = 0;
+    let mut last_scan_us: u64 = 0;
+    let mut last_tiles: u16 = 0;
+    let mut last_telem_push = Instant::now();
+    // Anti-stuck-input state: auto-releases any held mouse buttons or modifier/regular keys on WS disconnect!
+    let mut held_buttons_mask: u8 = 0;
+    let mut held_keys: HashMap<String, u32> = HashMap::new();
+
+    loop {
+        tokio::select! {
+            changed = rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let maybe_frame = rx.borrow_and_update().clone();
+                let Some(curr) = maybe_frame else { continue; };
+
+                // Evict stale un-ACKed frames (>260ms) and apply anti-bufferbloat window (MAX_IN_FLIGHT = 3)
+                while in_flight.front().is_some_and(|(_, ts)| ts.elapsed().as_millis() > 260) {
+                    in_flight.pop_front();
+                }
+                let kf = force_kf.swap(false, Ordering::Relaxed) || prev_sent.is_none();
+                if !kf && in_flight.len() >= 3 {
+                    // Coalesce intermediate frame into next VSync tick to keep end-to-end latency ultra-low
+                    continue;
+                }
+
+                let profile_snap = current_profile;
+                let prev_clone = prev_sent.clone();
+                let curr_clone = curr.clone();
+                let codec_telem = st.codec_telemetry.clone();
+
+                let encoded = tokio::task::spawn_blocking(move || {
+                    let dirty = scan_dirty_tiles(prev_clone.as_deref(), &curr_clone, kf);
+                    if dirty.tiles.is_empty() && !kf {
+                        return Ok::<_, anyhow::Error>(None);
+                    }
+                    let mut codec = SimdAdaptiveTileCodec::with_profile(profile_snap);
+                    let pkt = codec.encode(prev_clone.as_deref(), &curr_clone, &dirty, kf)?;
+                    if let Some(ref p) = pkt {
+                        codec_telem.record_ok(p.encode_us + p.scan_us);
+                    }
+                    Ok(pkt)
+                }).await;
+
+                match encoded {
+                    Ok(Ok(Some(pkt))) => {
+                        let pkt_seq = pkt.seq as u32;
+                        last_encode_us = pkt.encode_us;
+                        last_scan_us = pkt.scan_us;
+                        last_tiles = pkt.tile_count;
+                        in_flight.push_back((pkt_seq, Instant::now()));
+                        if in_flight.len() > 16 {
+                            in_flight.pop_front();
+                        }
+                        if socket.send(Message::Binary(pkt.payload)).await.is_err() {
+                            break;
+                        }
+                        prev_sent = Some(curr);
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => {
+                        st.codec_telemetry.record_err();
+                    }
+                }
+            }
+
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Binary(bin))) => {
+                        if bin.is_empty() { continue; }
+                        if bin[0] != 8 {
+                            st.scheduler.notify_user_activity(Some(monitor_id));
+                        }
+                        match bin[0] {
+                            1 if bin.len() >= 12 => {
+                                let mon = u16::from_le_bytes([bin[2], bin[3]]) as u32;
+                                let x = i32::from_le_bytes([bin[4], bin[5], bin[6], bin[7]]) as f64;
+                                let y = i32::from_le_bytes([bin[8], bin[9], bin[10], bin[11]]) as f64;
+                                let mut ev = InputEvent::MouseMove {
+                                    monitor_id: Some(mon),
+                                    x,
+                                    y,
+                                    normalized: false,
+                                };
+                                if st.kernel.run_input_filters(&mut ev) {
+                                    let _ = st.input.inject(&ev, &st.kernel.monitors());
+                                }
+                            }
+                            2 if bin.len() >= 3 => {
+                                let button = bin[1];
+                                let pressed = bin[2] != 0;
+                                if button < 8 {
+                                    if pressed {
+                                        held_buttons_mask |= 1 << button;
+                                    } else {
+                                        held_buttons_mask &= !(1 << button);
+                                    }
+                                }
+                                let mut ev = InputEvent::MouseButton { button, pressed };
+                                if st.kernel.run_input_filters(&mut ev) {
+                                    let _ = st.input.inject(&ev, &st.kernel.monitors());
+                                }
+                            }
+                            3 if bin.len() >= 6 => {
+                                let dx = i16::from_le_bytes([bin[2], bin[3]]) as i32;
+                                let dy = i16::from_le_bytes([bin[4], bin[5]]) as i32;
+                                let mut ev = InputEvent::MouseScroll { dx, dy };
+                                if st.kernel.run_input_filters(&mut ev) {
+                                    let _ = st.input.inject(&ev, &st.kernel.monitors());
+                                }
+                            }
+                            7 => {
+                                force_kf.store(true, Ordering::Relaxed);
+                            }
+                            // Op 8: Client FrameAck (`[8, seq_u32_le, decode_us_u16_le]`) -> RTT & anti-bufferbloat telemetry
+                            8 if bin.len() >= 7 => {
+                                let ack_seq = u32::from_le_bytes([bin[1], bin[2], bin[3], bin[4]]);
+                                let client_dec_us = u16::from_le_bytes([bin[5], bin[6]]) as u64;
+                                if let Some(pos) = in_flight.iter().position(|(s, _)| *s == ack_seq) {
+                                    let (_, sent_at) = in_flight.remove(pos).unwrap();
+                                    // Pop any older frames implicitly superseded
+                                    while in_flight.front().is_some_and(|(s, _)| *s < ack_seq) {
+                                        in_flight.pop_front();
+                                    }
+                                    let sample_ms = sent_at.elapsed().as_secs_f64() * 1000.0;
+                                    ewma_rtt_ms = if ewma_rtt_ms <= 0.01 {
+                                        sample_ms
+                                    } else {
+                                        ewma_rtt_ms * 0.75 + sample_ms * 0.25
+                                    };
+                                }
+                                if last_telem_push.elapsed().as_millis() >= 650 {
+                                    last_telem_push = Instant::now();
+                                    let p_name = match current_profile {
+                                        NetQualityProfile::Lossless => "lossless",
+                                        NetQualityProfile::Balanced => "adaptive",
+                                        NetQualityProfile::LowBandwidth => "lowbw",
+                                    };
+                                    let msg = json!({
+                                        "event": "stream_telemetry",
+                                        "rtt_ms": (ewma_rtt_ms * 100.0).round() / 100.0,
+                                        "encode_us": last_encode_us,
+                                        "scan_us": last_scan_us,
+                                        "client_dec_us": client_dec_us,
+                                        "tiles": last_tiles,
+                                        "profile": p_name,
+                                    })
+                                    .to_string();
+                                    let _ = socket.send(Message::Text(msg)).await;
+                                }
+                            }
+                            // Op 9: Zero-reconnect instant quality profile switch (`[9, 1=Balanced | 2=Lossless | 3=LowBw]`)
+                            9 if bin.len() >= 2 => {
+                                current_profile = match bin[1] {
+                                    1 => NetQualityProfile::Balanced,
+                                    3 => NetQualityProfile::LowBandwidth,
+                                    _ => NetQualityProfile::Lossless,
+                                };
+                                force_kf.store(true, Ordering::Relaxed);
+                            }
+                            // Op 10: Cross-OS IME Switch (`[10, 0=Toggle | 1=English | 2=Chinese]`)
+                            10 => {
+                                let mode = ImeSwitchMode::from_u8(*bin.get(1).unwrap_or(&0));
+                                let snap = match st.ime_plugin.switch(
+                                    mode,
+                                    &st.input,
+                                    &st.kernel.monitors(),
+                                ) {
+                                    Ok(s) => s,
+                                    Err(_) => st.ime_plugin.status(),
+                                };
+                                let ev_json = json!({
+                                    "event": "ime_status",
+                                    "ime": snap,
+                                })
+                                .to_string();
+                                let _ = socket.send(Message::Text(ev_json)).await;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some(Ok(Message::Text(txt))) => {
+                        st.scheduler.notify_user_activity(Some(monitor_id));
+                        if let Ok(mut ev) = serde_json::from_str::<InputEvent>(&txt) {
+                            if let InputEvent::Key {
+                                ref key,
+                                code,
+                                pressed,
+                            } = ev
+                            {
+                                let id_key = if key.is_empty() {
+                                    format!("#{code}")
+                                } else {
+                                    key.clone()
+                                };
+                                if pressed {
+                                    held_keys.insert(id_key, code);
+                                } else {
+                                    held_keys.remove(&id_key);
+                                }
+                            }
+                            if st.kernel.run_input_filters(&mut ev) {
+                                let _ = st.input.inject(&ev, &st.kernel.monitors());
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // Cleanup on disconnect: guarantee zero stuck buttons or modifier keys on host OS!
+    if held_buttons_mask != 0 || !held_keys.is_empty() {
+        let mons = st.kernel.monitors();
+        for btn in 0..8u8 {
+            if (held_buttons_mask & (1 << btn)) != 0 {
+                let _ = st.input.inject(
+                    &InputEvent::MouseButton {
+                        button: btn,
+                        pressed: false,
+                    },
+                    &mons,
+                );
+            }
+        }
+        for (k, code) in held_keys.drain() {
+            let key = if k.starts_with('#') {
+                String::new()
+            } else {
+                k
+            };
+            let _ = st.input.inject(
+                &InputEvent::Key {
+                    key,
+                    code,
+                    pressed: false,
+                },
+                &mons,
+            );
+        }
+    }
+    drop(viewer_guard);
+    st.practical.sync_physical_curtain(
+        &st.kernel.monitors(),
+        st.scheduler.total_active_viewers() > 0,
+    );
+}
+
+pub fn build_app_state(
+    force_synthetic: bool,
+    fps: u32,
+    plugin_dir: Option<&std::path::Path>,
+    security_config_path: Option<&std::path::Path>,
+) -> anyhow::Result<AppState> {
+    let platform = omnidesk_platform::init_platform(force_synthetic);
+    let kernel = OmniKernel::new(24);
+
+    let sec_path = security_config_path
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("omnidesk_security.json"));
+    let security = SecurityGuard::load_or_create(&sec_path);
+
+    let security_telemetry = PluginTelemetryNode::new(
+        "security.trusted_ip_2fa",
+        "Password + 2FA Auto-Whitelist & Device Registry",
+        PluginKind::Transport,
+        "Authenticates unfamiliar IPs once via Password + RFC 6238 2FA, auto-whitelisting trusted IPs with device history",
+        true,
+        json!({ "config_file": sec_path.display().to_string() }),
+    );
+    kernel.register_telemetry_node(security_telemetry.clone());
+
+    kernel.register_frame_filter(CursorOverlayPlugin::new(), true);
+    omnidesk_wasm::register_wasm_plugins(&kernel, plugin_dir)?;
+
+    let digest_plugin = AiActivityDigestPlugin::new();
+    let shm_tap = ShmFrameTapPlugin::new();
+    kernel.register_frame_filter(digest_plugin.clone(), true);
+    kernel.register_frame_filter(shm_tap.clone(), true);
+
+    let codec_telemetry = PluginTelemetryNode::new(
+        "codec.simd_adaptive_qoi_lz4",
+        "SIMD Dirty-Tile 4:4:4 QOI + Whole-Packet LZ4",
+        PluginKind::Codec,
+        "AVX2/NEON 64x64 dirty-block scanner + Rayon parallel 4:4:4 lossless QOI & Whole-Packet LZ4",
+        true,
+        json!({ "tile_size": 64, "default_quality": "lossless_444" }),
+    );
+    kernel.register_telemetry_node(codec_telemetry.clone());
+
+    let vdisp_telemetry = PluginTelemetryNode::new(
+        platform.virtual_display.id(),
+        "Cross-OS Dynamic Virtual Monitor Manager",
+        PluginKind::VirtualDisplay,
+        "Creates and removes virtual screens across Linux, macOS, and Windows",
+        true,
+        json!({}),
+    );
+    kernel.register_telemetry_node(vdisp_telemetry);
+
+    let ime_plugin = ImeSwitcherPlugin::register(&kernel);
+    let practical = PracticalPluginsHub::register(&kernel);
+    let clipboard_telemetry = PluginTelemetryNode::new(
+        "input.clipboard_bridge",
+        "Cross-OS Bidirectional Clipboard & Instant Paste",
+        PluginKind::Input,
+        "Syncs host X11/Wayland/macOS/Windows clipboard and types pasted text directly into focused remote apps",
+        true,
+        json!({ "backends": ["xsel", "xclip", "wl-clipboard", "pbcopy", "powershell"] }),
+    );
+    kernel.register_telemetry_node(clipboard_telemetry.clone());
+    let clipboard_cache = Arc::new(RwLock::new(String::new()));
+    let thumb_cache = Arc::new(RwLock::new(HashMap::new()));
+    let scheduler = MonitorCaptureScheduler::new(kernel.clone(), platform.capture.clone(), fps);
+    scheduler.sync_monitor_workers();
+
+    let ai_bridge = AiBridgeClient::new();
+    let mcp_ctx = McpServiceContext {
+        kernel: kernel.clone(),
+        capture: platform.capture.clone(),
+        virtual_display: platform.virtual_display.clone(),
+        input: platform.input.clone(),
+        shm_tap: shm_tap.clone(),
+        digest_plugin: digest_plugin.clone(),
+        ai_bridge: ai_bridge.clone(),
+    };
+
+    let hw_caps = probe_hardware_encoders();
+
+    Ok(AppState {
+        os_name: platform.os_name,
+        kernel,
+        security,
+        security_telemetry,
+        scheduler,
+        capture: platform.capture,
+        virtual_display: platform.virtual_display,
+        input: platform.input,
+        shm_tap,
+        digest_plugin,
+        ai_bridge,
+        mcp_ctx,
+        codec_telemetry,
+        ime_plugin,
+        practical,
+        clipboard_telemetry,
+        clipboard_cache,
+        thumb_cache,
+        hw_caps,
+    })
+}

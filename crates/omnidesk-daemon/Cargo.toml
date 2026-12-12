@@ -1,0 +1,29 @@
+[package]
+name = "omnidesk-daemon"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "omnidesk"
+path = "src/main.rs"
+
+[dependencies]
+omnidesk-core = { path = "../omnidesk-core" }
+omnidesk-platform = { path = "../omnidesk-platform" }
+omnidesk-codecs = { path = "../omnidesk-codecs" }
+omnidesk-wasm = { path = "../omnidesk-wasm" }
+omnidesk-ai = { path = "../omnidesk-ai" }
+
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+clap.workspace = true
+parking_lot.workspace = true
+qrcodegen.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
