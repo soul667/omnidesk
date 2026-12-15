@@ -1,4 +1,10 @@
 pub mod fallback;
+pub mod window_manager;
+
+pub use window_manager::{
+    activate_desktop_window, close_desktop_window, list_desktop_windows, move_window_to_monitor,
+    DesktopWindowInfo,
+};
 
 #[cfg(target_os = "linux")]
 pub mod linux;

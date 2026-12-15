@@ -5,9 +5,10 @@ use omnidesk_core::{
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -43,10 +44,11 @@ impl Default for QuickDockPrefs {
     fn default() -> Self {
         Self {
             items: vec![
+                "win_mgr".into(),
+                "win_cage".into(),
                 "ime".into(),
                 "curtain".into(),
                 "show_desktop".into(),
-                "overview".into(),
                 "clipboard".into(),
                 "snapshot".into(),
             ],
@@ -64,10 +66,14 @@ pub struct PracticalPluginsHub {
     pub chord_guard: Arc<PluginTelemetryNode>,
     pub physical_curtain: Arc<PluginTelemetryNode>,
     pub lossless_snapshot: Arc<PluginTelemetryNode>,
+    pub window_cage: Arc<PluginTelemetryNode>,
     pub drop_dir: PathBuf,
     prefs_path: PathBuf,
     quick_dock: RwLock<QuickDockPrefs>,
     curtain_applied: AtomicBool,
+    active_remote_monitor: AtomicU32,
+    cage_baseline_reset: AtomicBool,
+    last_caged_title: RwLock<Option<String>>,
 }
 
 impl PracticalPluginsHub {
@@ -135,6 +141,16 @@ impl PracticalPluginsHub {
         );
         kernel.register_telemetry_node(physical_curtain.clone());
 
+        let window_cage = PluginTelemetryNode::new(
+            "window.remote_screen_cage",
+            "弹窗锁定当前屏",
+            PluginKind::VirtualDisplay,
+            "Automatically moves newly opened windows and dialogs onto the monitor currently viewed in OmniDesk so popups never escape to another physical screen",
+            false,
+            json!({ "poll_ms": 250 }),
+        );
+        kernel.register_telemetry_node(window_cage.clone());
+
         let prefs_path = resolve_config_file_path("omnidesk_quick_dock.json");
         let initial_prefs = std::fs::read_to_string(&prefs_path)
             .ok()
@@ -148,14 +164,108 @@ impl PracticalPluginsHub {
             chord_guard,
             physical_curtain,
             lossless_snapshot,
+            window_cage,
             drop_dir,
             prefs_path,
             quick_dock: RwLock::new(initial_prefs),
             curtain_applied: AtomicBool::new(false),
+            active_remote_monitor: AtomicU32::new(u32::MAX),
+            cage_baseline_reset: AtomicBool::new(true),
+            last_caged_title: RwLock::new(None),
         });
 
         Self::spawn_anti_sleep_worker(hub.clone());
+        Self::spawn_window_cage_worker(hub.clone(), kernel.clone());
         hub
+    }
+
+    pub fn set_active_remote_monitor(&self, monitor_id: Option<u32>) {
+        match monitor_id {
+            Some(id) => {
+                let prev = self.active_remote_monitor.swap(id, Ordering::Relaxed);
+                if prev == u32::MAX {
+                    self.cage_baseline_reset.store(true, Ordering::Relaxed);
+                }
+            }
+            None => {
+                self.active_remote_monitor.store(u32::MAX, Ordering::Relaxed);
+                self.cage_baseline_reset.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn active_remote_monitor(&self) -> Option<u32> {
+        let v = self.active_remote_monitor.load(Ordering::Relaxed);
+        (v != u32::MAX).then_some(v)
+    }
+
+    pub fn reset_window_cage_baseline(&self) {
+        self.cage_baseline_reset.store(true, Ordering::Relaxed);
+    }
+
+    pub fn last_caged_title(&self) -> Option<String> {
+        self.last_caged_title.read().clone()
+    }
+
+    fn spawn_window_cage_worker(hub: Arc<Self>, kernel: Arc<OmniKernel>) {
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(250));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut seen_ids: HashSet<u32> = HashSet::new();
+            let mut seeded = false;
+
+            loop {
+                interval.tick().await;
+                let enabled = hub.window_cage.enabled.load(Ordering::Relaxed);
+                let target_mon_id = hub.active_remote_monitor.load(Ordering::Relaxed);
+                if !enabled || target_mon_id == u32::MAX {
+                    if seeded {
+                        seen_ids.clear();
+                        seeded = false;
+                    }
+                    continue;
+                }
+
+                let monitors = kernel.monitors();
+                let Some(target_mon) = monitors.iter().find(|m| m.id == target_mon_id).cloned() else {
+                    continue;
+                };
+
+                let mons_for_list = monitors.clone();
+                let Ok(Ok(windows)) = tokio::task::spawn_blocking(move || {
+                    omnidesk_platform::list_desktop_windows(&mons_for_list)
+                })
+                .await
+                else {
+                    continue;
+                };
+
+                let current_ids: HashSet<u32> = windows.iter().map(|w| w.id).collect();
+                if !seeded || hub.cage_baseline_reset.swap(false, Ordering::Relaxed) {
+                    seen_ids = current_ids;
+                    seeded = true;
+                    continue;
+                }
+
+                for win in windows {
+                    if seen_ids.insert(win.id) && win.monitor_id != target_mon_id {
+                        let t0 = Instant::now();
+                        let tmon = target_mon.clone();
+                        let wid = win.id;
+                        let title = win.title.clone();
+                        let moved = tokio::task::spawn_blocking(move || {
+                            omnidesk_platform::move_window_to_monitor(wid, &tmon, true)
+                        })
+                        .await;
+                        if matches!(moved, Ok(Ok(()))) {
+                            hub.window_cage.record_ok(t0.elapsed().as_micros() as u64);
+                            *hub.last_caged_title.write() = Some(title);
+                        }
+                    }
+                }
+                seen_ids.retain(|id| current_ids.contains(id));
+            }
+        });
     }
 
     fn spawn_anti_sleep_worker(hub: Arc<Self>) {

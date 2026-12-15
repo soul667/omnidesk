@@ -102,6 +102,10 @@ pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Resul
         .route("/api/plugins/files/:name", get(api_plugin_file_download))
         .route("/api/ime/status", get(api_ime_status))
         .route("/api/ime/switch", post(api_ime_switch))
+        .route("/api/windows", get(api_windows_list))
+        .route("/api/windows/move", post(api_windows_move))
+        .route("/api/windows/activate", post(api_windows_activate))
+        .route("/api/windows/close", post(api_windows_close))
         .route("/api/clipboard", get(api_clipboard_get).post(api_clipboard_set))
         .route("/api/ai/dx-mouse", post(api_dx_mouse_act))
         .route("/api/ai/vlm", post(api_vlm_inspect))
@@ -671,8 +675,112 @@ async fn api_toggle_plugin(
             &st.kernel.monitors(),
             st.scheduler.total_active_viewers() > 0,
         );
+    } else if id == "window.remote_screen_cage" {
+        st.practical.reset_window_cage_baseline();
     }
     Json(json!({ "ok": ok, "id": id, "enabled": req.enabled }))
+}
+
+#[derive(Deserialize)]
+struct WindowMoveReq {
+    window_id: u32,
+    monitor_id: u32,
+    #[serde(default = "default_true")]
+    activate: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+struct WindowIdReq {
+    window_id: u32,
+}
+
+async fn api_windows_list(State(st): State<AppState>) -> Json<Value> {
+    let monitors = st.kernel.monitors();
+    let mons_clone = monitors.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        omnidesk_platform::list_desktop_windows(&mons_clone)
+    })
+    .await;
+
+    let cage_enabled = st
+        .practical
+        .window_cage
+        .enabled
+        .load(Ordering::Relaxed);
+    let active_remote_monitor = st.practical.active_remote_monitor();
+    let last_caged_title = st.practical.last_caged_title();
+
+    match res {
+        Ok(Ok(windows)) => Json(json!({
+            "ok": true,
+            "monitors": monitors,
+            "windows": windows,
+            "cage_enabled": cage_enabled,
+            "active_remote_monitor": active_remote_monitor,
+            "last_caged_title": last_caged_title,
+        })),
+        Ok(Err(e)) => Json(json!({
+            "ok": false,
+            "error": e.to_string(),
+            "monitors": monitors,
+            "windows": [],
+            "cage_enabled": cage_enabled,
+            "active_remote_monitor": active_remote_monitor,
+        })),
+        Err(e) => Json(json!({
+            "ok": false,
+            "error": e.to_string(),
+            "monitors": monitors,
+            "windows": [],
+            "cage_enabled": cage_enabled,
+            "active_remote_monitor": active_remote_monitor,
+        })),
+    }
+}
+
+async fn api_windows_move(
+    State(st): State<AppState>,
+    Json(req): Json<WindowMoveReq>,
+) -> Json<Value> {
+    let monitors = st.kernel.monitors();
+    let Some(target) = monitors.iter().find(|m| m.id == req.monitor_id).cloned() else {
+        return Json(json!({ "ok": false, "error": "target monitor not found" }));
+    };
+    let wid = req.window_id;
+    let act = req.activate;
+    let res = tokio::task::spawn_blocking(move || {
+        omnidesk_platform::move_window_to_monitor(wid, &target, act)
+    })
+    .await;
+    match res {
+        Ok(Ok(())) => Json(json!({ "ok": true, "window_id": wid, "monitor_id": req.monitor_id })),
+        Ok(Err(e)) => Json(json!({ "ok": false, "error": e.to_string() })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
+async fn api_windows_activate(Json(req): Json<WindowIdReq>) -> Json<Value> {
+    let wid = req.window_id;
+    let res = tokio::task::spawn_blocking(move || omnidesk_platform::activate_desktop_window(wid)).await;
+    match res {
+        Ok(Ok(())) => Json(json!({ "ok": true, "window_id": wid })),
+        Ok(Err(e)) => Json(json!({ "ok": false, "error": e.to_string() })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
+async fn api_windows_close(Json(req): Json<WindowIdReq>) -> Json<Value> {
+    let wid = req.window_id;
+    let res = tokio::task::spawn_blocking(move || omnidesk_platform::close_desktop_window(wid)).await;
+    match res {
+        Ok(Ok(())) => Json(json!({ "ok": true, "window_id": wid })),
+        Ok(Err(e)) => Json(json!({ "ok": false, "error": e.to_string() })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
 }
 
 async fn api_plugin_snapshot(
@@ -971,6 +1079,7 @@ async fn handle_monitor_ws(
 ) {
     let _online_guard = st.security.mark_stream_active(peer_ip, &ua);
     let viewer_guard = st.scheduler.acquire_viewer(monitor_id);
+    st.practical.set_active_remote_monitor(Some(monitor_id));
     st.practical.sync_physical_curtain(&st.kernel.monitors(), true);
     let mut rx = st.kernel.subscribe_monitor(monitor_id);
 
@@ -1224,6 +1333,11 @@ async fn handle_monitor_ws(
         }
     }
     drop(viewer_guard);
+    let remaining_viewers = st.scheduler.active_viewer_counts();
+    let fallback_mon = remaining_viewers
+        .iter()
+        .find_map(|(&mid, &cnt)| (cnt > 0).then_some(mid));
+    st.practical.set_active_remote_monitor(fallback_mon);
     st.practical.sync_physical_curtain(
         &st.kernel.monitors(),
         st.scheduler.total_active_viewers() > 0,
