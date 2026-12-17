@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use omnidesk_core::{
     redact_rect_in_place, FrameEnvelope, FrameFilterPlugin, InputEvent, InputFilterPlugin,
     OmniKernel, PluginKind, Rect,
@@ -88,6 +88,7 @@ pub struct WasmFrameFilterPlugin {
     name: String,
     description: String,
     mode_is_privacy: bool,
+    can_redact: bool,
     runtime: Mutex<WasmFrameRuntime>,
 }
 
@@ -104,18 +105,15 @@ impl WasmFrameFilterPlugin {
             .into_owned();
         let engine = Engine::default();
         let module = Module::new(&engine, &wasm_bytes).context("compile WASM module")?;
+        // Classify a redaction import even when the filename lacks 'privacy' or 'redact'.
+        let can_redact = mode_is_privacy || module.imports().any(|i| i.name() == "redact_rect");
         let mut store = Store::new(&engine, WasmHostActions::default());
         let mut linker = <Linker<WasmHostActions>>::new(&engine);
 
         linker.func_wrap(
             "omnidesk",
             "redact_rect",
-            |mut caller: Caller<'_, WasmHostActions>,
-             x: i32,
-             y: i32,
-             w: i32,
-             h: i32,
-             blk: i32| {
+            |mut caller: Caller<'_, WasmHostActions>, x: i32, y: i32, w: i32, h: i32, blk: i32| {
                 if w > 0 && h > 0 {
                     caller.data_mut().redactions.push((
                         Rect {
@@ -158,6 +156,7 @@ impl WasmFrameFilterPlugin {
             name: name.into(),
             description: description.into(),
             mode_is_privacy,
+            can_redact,
             runtime: Mutex::new(WasmFrameRuntime {
                 store,
                 instance,
@@ -185,7 +184,10 @@ impl FrameFilterPlugin for WasmFrameFilterPlugin {
     }
 
     fn default_config(&self) -> serde_json::Value {
-        if self.mode_is_privacy {
+        if self.id == "wasm.privacy_shield" {
+            serde_json::json!({"x":2080,"y":24,"w":440,"h":160,
+                "reference_width":2560,"reference_height":1440})
+        } else if self.mode_is_privacy {
             serde_json::json!({
                 "x": 2080,
                 "y": 24,
@@ -200,7 +202,124 @@ impl FrameFilterPlugin for WasmFrameFilterPlugin {
         }
     }
 
+    fn is_mask(&self) -> bool {
+        self.can_redact
+    }
+
+    fn apply_mask(&self, frame: &mut FrameEnvelope, config: &serde_json::Value) -> Result<()> {
+        let (w, h) = (frame.monitor.width, frame.monitor.height);
+        let (requested, mapped) = match self.id.as_str() {
+            "wasm.privacy_shield" => fixed_rect(config, w, h)?,
+            "wasm.user.opt_top_corner_redact" => {
+                ensure!(w > 480 && h > 28, "corner mask has no coverage");
+                (
+                    Rect {
+                        x: w - 420,
+                        y: 28,
+                        w: 400,
+                        h: 132,
+                    },
+                    None,
+                )
+            }
+            _ => anyhow::bail!("no verified geometry for {}", self.id),
+        };
+        // A trap, no-op, or substituted module returning different geometry
+        // cannot satisfy the mask. Verify the actual host action before painting.
+        let actions = self.invoke(frame, config)?;
+        ensure!(
+            matches!(actions.redactions.as_slice(), [(r, _)] if *r == requested),
+            "unexpected mask geometry"
+        );
+        let legacy = requested.clamp_to(w, h);
+        ensure!(legacy.is_some() || mapped.is_some(), "empty mask");
+        for rect in legacy.into_iter().chain(mapped) {
+            for y in rect.y..rect.y + rect.h {
+                let start = y as usize * frame.stride + rect.x as usize * 4;
+                for px in frame.data[start..start + rect.w as usize * 4].chunks_exact_mut(4) {
+                    px.copy_from_slice(&[0, 0, 0, 255]);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn process_frame(&self, frame: &mut FrameEnvelope, config: &serde_json::Value) -> Result<()> {
+        let actions = self.invoke(frame, config)?;
+        for r in actions.ai_rois {
+            if let Some(clamped) = r.clamp_to(frame.monitor.width, frame.monitor.height) {
+                frame.ai_roi_hints.push(clamped);
+            }
+        }
+        for (rect, blk) in actions.redactions {
+            redact_rect_in_place(
+                &mut frame.data,
+                frame.monitor.width,
+                frame.monitor.height,
+                frame.stride,
+                rect,
+                blk,
+            );
+        }
+        Ok(())
+    }
+}
+
+// Four-field custom boxes stay monitor-local pixels. An explicit reference
+// adds a conservatively scaled rectangle; never move the old coverage away.
+fn fixed_rect(config: &serde_json::Value, w: u32, h: u32) -> Result<(Rect, Option<Rect>)> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct BoxConfig {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        reference_width: Option<u32>,
+        reference_height: Option<u32>,
+    }
+    ensure!(config.is_object(), "expected a mask rectangle object");
+    let c: BoxConfig = serde_json::from_value(config.clone())?;
+    let r = Rect {
+        x: c.x,
+        y: c.y,
+        w: c.w,
+        h: c.h,
+    };
+    let right = c.x.checked_add(c.w).context("invalid mask width")?;
+    let bottom = c.y.checked_add(c.h).context("invalid mask height")?;
+    ensure!(
+        c.w > 0 && c.h > 0 && right <= i32::MAX as u32 && bottom <= i32::MAX as u32,
+        "invalid mask bounds"
+    );
+    if config.get("reference_width").is_none() && config.get("reference_height").is_none() {
+        ensure!(
+            right <= w && bottom <= h,
+            "custom pixel mask outside display"
+        );
+        return Ok((r, None));
+    }
+    let rw = c.reference_width.context("missing reference width")?;
+    let rh = c.reference_height.context("missing reference height")?;
+    ensure!(right <= rw && bottom <= rh, "mask outside reference");
+    let axis = |lo: u32, hi: u32, size: u32, reference: u32| {
+        let a = (lo as u64 * size as u64 / reference as u64) as u32;
+        let b = (hi as u64 * size as u64).div_ceil(reference as u64) as u32;
+        (a, b - a)
+    };
+    let (x, width) = axis(c.x, right, w, rw);
+    let (y, height) = axis(c.y, bottom, h, rh);
+    let mapped = Rect {
+        x,
+        y,
+        w: width,
+        h: height,
+    };
+    Ok((r, (mapped != r).then_some(mapped)))
+}
+
+impl WasmFrameFilterPlugin {
+    fn invoke(&self, frame: &FrameEnvelope, config: &serde_json::Value) -> Result<WasmHostActions> {
         let (p4, p5, p6, p7) = if self.mode_is_privacy {
             (
                 config.get("x").and_then(|v| v.as_i64()).unwrap_or(2080) as i32,
@@ -210,12 +329,18 @@ impl FrameFilterPlugin for WasmFrameFilterPlugin {
             )
         } else {
             let (cx, cy) = frame.cursor.unwrap_or((-10000, -10000));
-            let fw = config.get("fovea_w").and_then(|v| v.as_i64()).unwrap_or(512) as i32;
-            let fh = config.get("fovea_h").and_then(|v| v.as_i64()).unwrap_or(384) as i32;
+            let fw = config
+                .get("fovea_w")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(512) as i32;
+            let fh = config
+                .get("fovea_h")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(384) as i32;
             (cx, cy, fw, fh)
         };
 
-        let (redactions, rois) = {
+        {
             let mut rt = self.runtime.lock();
             rt.store.data_mut().redactions.clear();
             rt.store.data_mut().ai_rois.clear();
@@ -233,29 +358,8 @@ impl FrameFilterPlugin for WasmFrameFilterPlugin {
                     p7,
                 ),
             )?;
-            let actions = rt.store.data_mut();
-            (
-                std::mem::take(&mut actions.redactions),
-                std::mem::take(&mut actions.ai_rois),
-            )
-        };
-
-        for r in rois {
-            if let Some(clamped) = r.clamp_to(frame.monitor.width, frame.monitor.height) {
-                frame.ai_roi_hints.push(clamped);
-            }
+            Ok(std::mem::take(rt.store.data_mut()))
         }
-        for (rect, blk) in redactions {
-            redact_rect_in_place(
-                &mut frame.data,
-                frame.monitor.width,
-                frame.monitor.height,
-                frame.stride,
-                rect,
-                blk,
-            );
-        }
-        Ok(())
     }
 }
 

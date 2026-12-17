@@ -218,11 +218,10 @@ impl MonitorCaptureScheduler {
 
                     let grab_res = tokio::task::spawn_blocking(move || {
                         let t0 = Instant::now();
-                        let mut frame = cap.capture_monitor(monitor_id, &kernel.frame_pool)?;
+                        let frame = kernel.capture_stream(cap.as_ref(), monitor_id)?;
                         let cap_us = t0.elapsed().as_micros() as u64;
                         telem.record_ok(cap_us);
-                        kernel.run_frame_filters(&mut frame);
-                        Ok::<_, anyhow::Error>(Arc::new(frame))
+                        Ok::<_, anyhow::Error>(frame)
                     })
                     .await;
 
