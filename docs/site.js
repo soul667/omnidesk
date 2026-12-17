@@ -10,7 +10,9 @@
   const overview = $('#overview-button');
   const desktop = $('#desktop-button');
   const zoom = $('#zoom');
-  const screens = all('.previews button').map(button => ({
+  const screens = all('.previews button').map((button, index) => ({
+    button,
+    position: ['center', 'left', 'right'][index],
     name: button.textContent.trim(),
     wallpaper: button.querySelector('img').getAttribute('src')
   }));
@@ -34,10 +36,16 @@
     lang.lang = t('en', 'zh-CN');
     lang.querySelector('span').textContent = t('English', '中文');
     copy.forEach(update => update());
+    for (const track of $('#walkthrough video').textTracks) {
+      track.mode = track.language === t('zh', 'en') ? 'showing' : 'disabled';
+    }
     search.placeholder = t('搜索窗口', search.dataset.enPlaceholder);
     if (theater.open) zoom.setAttribute('aria-label', t('退出放大', 'Exit expanded view'));
-    if (manager.open) filterWindows();
-    render();
+    // Search matches both languages. Keep buttons, scroll and the dialog's
+    // original opener intact when Back/Forward changes the language.
+    for (const card of all('#sample-windows .app')) setWindowContent(card, apps[card.dataset.app]);
+    for (const row of all('#results button')) setResultContent(row, apps[row.dataset.app]);
+    updateStatus();
   }
 
   lang.onclick = () => {
@@ -52,6 +60,13 @@
     if (english === next) return;
     english = next;
     translate();
+    // History restores the old viewport after popstate, possibly hiding focus.
+    requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      if (focused.matches('#results button, button.app')) {
+        focused.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+    });
   });
 
   function toggleMenu(open) {
@@ -94,7 +109,13 @@
   function sampleWindow(app) {
     const card = element(showingOverview ? 'button' : 'div');
     card.className = 'app' + (app.code ? ' dark' : app.body ? ' note' : '');
-    card.append(element('strong', t(...app.title)));
+    card.dataset.app = apps.indexOf(app);
+    setWindowContent(card, app);
+    if (showingOverview) card.onclick = () => focusApp(app);
+    return card;
+  }
+
+  function setWindowContent(card, app) {
     const content = element('div');
     content.className = 'app-content';
     if (app.image) {
@@ -107,27 +128,32 @@
     } else {
       for (const line of t(...app.body).split('\n')) content.append(element('span', line));
     }
-    card.append(content);
-    if (showingOverview) card.onclick = () => focusApp(app);
-    return card;
+    card.replaceChildren(element('strong', t(...app.title)), content);
+  }
+
+  function updateStatus() {
+    const label = showingOverview ? t('概览', 'Overview') : showingDesktop[current] ? t('桌面', 'Desktop') : t(...front[current].title);
+    $('#demo-status').textContent = `${screens[current].name} · ${label}`;
   }
 
   function render() {
     const screen = screens[current];
     const bare = !showingOverview && showingDesktop[current];
-    const label = showingOverview ? t('概览', 'Overview') : bare ? t('桌面', 'Desktop') : t(...front[current].title);
     const wallpaper = $('#wallpaper');
     if (wallpaper.getAttribute('src') !== screen.wallpaper) wallpaper.src = screen.wallpaper;
+    screens.forEach(item => { item.button.dataset.position = item.position; });
     all('[data-monitor]').forEach(button => button.setAttribute('aria-pressed', Number(button.dataset.monitor) === current));
     overview.setAttribute('aria-pressed', showingOverview);
     desktop.setAttribute('aria-pressed', bare);
     $('.workspace').classList.toggle('overview', showingOverview);
     const visible = showingOverview ? apps.filter(app => app.screen === current) : bare ? [] : [front[current]];
     $('#sample-windows').replaceChildren(...visible.map(sampleWindow));
-    $('#demo-status').textContent = `${screen.name} · ${label}`;
+    updateStatus();
   }
 
   function switchTo(index) {
+    screens[current].position = screens[index].position;
+    screens[index].position = 'center';
     current = index;
     showingOverview = false;
     render();
@@ -136,7 +162,8 @@
     front[app.screen] = app;
     showingDesktop[app.screen] = false;
     switchTo(app.screen);
-    $('.hud [aria-pressed=true]').focus({ preventScroll: true });
+    $('.hud [aria-pressed=true]').focus();
+    if (!theater.open) demo.scrollIntoView({ block: 'nearest' });
   }
   all('[data-monitor]').forEach(button => {
     button.onclick = () => switchTo(Number(button.dataset.monitor));
@@ -150,6 +177,12 @@
     switchTo(current);
   };
 
+  function setResultContent(row, app) {
+    const title = element('span', t(...app.title));
+    title.append(element('small', t(...app.name)));
+    row.replaceChildren(title, element('b', t('聚焦', 'Focus')));
+  }
+
   function filterWindows() {
     const query = search.value.trim().toLowerCase();
     const results = $('#results');
@@ -162,9 +195,8 @@
       group.append(element('h3', screen.name));
       for (const app of matches) {
         const row = element('button');
-        const title = element('span', t(...app.title));
-        title.append(element('small', t(...app.name)));
-        row.append(title, element('b', t('聚焦', 'Focus')));
+        row.dataset.app = apps.indexOf(app);
+        setResultContent(row, app);
         row.onclick = () => {
           manager.close();
           focusApp(app);
@@ -177,18 +209,24 @@
     $('.manager-list').scrollTop = 0;
   }
 
-  $('#manager-button').onclick = () => {
+  function openManager() {
     search.value = '';
     // Leave the keyboard closed on touch devices until someone taps Search.
     search.autofocus = !matchMedia('(pointer: coarse)').matches;
     manager.showModal();
     filterWindows();
+  }
+  $('#manager-button').onclick = openManager;
+  $('#try-search').onclick = openManager;
+  const redact = $('#redact');
+  redact.onclick = () => {
+    redact.setAttribute('aria-checked', redact.getAttribute('aria-checked') !== 'true');
   };
   search.oninput = filterWindows;
   demo.addEventListener('keydown', event => {
     if (event.altKey && event.code === 'KeyW') {
       event.preventDefault();
-      $('#manager-button').click();
+      openManager();
     }
   });
   zoom.onclick = () => {
@@ -212,5 +250,6 @@
     };
   }
   translate();
-  all('.tools [hidden], #demo [hidden]').forEach(node => { node.hidden = false; });
+  render();
+  all('.tools [hidden], #demo [hidden], #try-search, #redact').forEach(node => { node.hidden = false; });
 })();

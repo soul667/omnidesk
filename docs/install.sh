@@ -15,7 +15,7 @@ fi
 echo "==> Detecting latest OmniDesk release from github.com/${REPO} ..."
 TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
 if [ -z "$TAG" ]; then
-  TAG="v0.1.0"
+  TAG="v0.2.0"
 fi
 VER="${TAG#v}"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"

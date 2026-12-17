@@ -1,6 +1,6 @@
 # Region capture in the OmniDesk web viewer
 
-**Quick dock → 截屏** or **插件 → 区域截图与录制** opens the selector over the live, decoded monitor. The viewer needs a painted frame and the existing `capture.lossless_snapshot` plugin enabled in its plugin map. **原画无损截屏** still uses the original full-monitor server action. It is also available as **原画全屏 PNG** before dragging.
+**Quick dock → 截屏** or **插件 → 区域截图与录制** opens the selector over the live, decoded monitor. The viewer needs a painted frame and the existing `capture.lossless_snapshot` plugin enabled in its plugin map. **原画 PNG** requests a fresh full-monitor image from the server with enabled masks applied. It is also available as **原画全屏 PNG** before dragging. Check the live mask coverage before capturing: previously painted or recorded pixels cannot be masked retroactively.
 
 1. Drag in either direction, move the rectangle or resize its eight edges/corners. Arrow keys nudge by a source pixel. **↕** moves the toolbar out of the way. **重选** clears the box; **取消** or Escape exits. Selecting does not start recording.
 2. **截图 PNG** takes a crop at the time of the click, at decoded resolution. Or choose GIF / an available MP4 and **清晰** (up to 1920 on the long edge) or **精简** (960), then **开始录制**. Recording also caps total pixels near 1920×1080, preserves aspect within integer rounding and never upscales. The button shows the encoded size.
