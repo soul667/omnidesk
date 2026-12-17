@@ -36,6 +36,8 @@ use tokio::sync::Mutex;
 use tower_http::cors::CorsLayer;
 use tracing::info;
 
+mod keys;
+
 #[derive(Clone)]
 pub struct AppState {
     pub os_name: &'static str,
@@ -1150,7 +1152,7 @@ async fn handle_monitor_ws(
     let mut pending_move: Option<MoveTiming> = None;
     // Anti-stuck-input state: auto-releases any held mouse buttons or modifier/regular keys on WS disconnect!
     let mut held_buttons_mask: u8 = 0;
-    let mut held_keys: HashMap<String, u32> = HashMap::new();
+    let mut keys = keys::StreamKeys::new(&st.kernel, st.input.as_ref());
 
     loop {
         tokio::select! {
@@ -1351,27 +1353,8 @@ async fn handle_monitor_ws(
                     }
                     Some(Ok(Message::Text(txt))) => {
                         st.scheduler.notify_user_activity(Some(monitor_id));
-                        if let Ok(mut ev) = serde_json::from_str::<InputEvent>(&txt) {
-                            if let InputEvent::Key {
-                                ref key,
-                                code,
-                                pressed,
-                            } = ev
-                            {
-                                let id_key = if key.is_empty() {
-                                    format!("#{code}")
-                                } else {
-                                    key.clone()
-                                };
-                                if pressed {
-                                    held_keys.insert(id_key, code);
-                                } else {
-                                    held_keys.remove(&id_key);
-                                }
-                            }
-                            if st.kernel.run_input_filters(&mut ev) {
-                                let _ = st.input.inject(&ev, &st.kernel.monitors());
-                            }
+                        if let Ok(ev) = serde_json::from_str::<InputEvent>(&txt) {
+                            keys.dispatch(ev);
                         }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
@@ -1381,8 +1364,8 @@ async fn handle_monitor_ws(
         }
     }
 
-    // Cleanup on disconnect: guarantee zero stuck buttons or modifier keys on host OS!
-    if held_buttons_mask != 0 || !held_keys.is_empty() {
+    // Release this stream's buttons and post-filter keys before dropping its viewer.
+    if held_buttons_mask != 0 {
         let mons = st.kernel.monitors();
         for btn in 0..8u8 {
             if (held_buttons_mask & (1 << btn)) != 0 {
@@ -1395,22 +1378,8 @@ async fn handle_monitor_ws(
                 );
             }
         }
-        for (k, code) in held_keys.drain() {
-            let key = if k.starts_with('#') {
-                String::new()
-            } else {
-                k
-            };
-            let _ = st.input.inject(
-                &InputEvent::Key {
-                    key,
-                    code,
-                    pressed: false,
-                },
-                &mons,
-            );
-        }
     }
+    drop(keys);
     drop(viewer_guard);
     let remaining_viewers = st.scheduler.active_viewer_counts();
     let fallback_mon = remaining_viewers

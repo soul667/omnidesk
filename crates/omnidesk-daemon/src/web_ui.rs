@@ -96,6 +96,25 @@ pub const STUDIO_HTML: &str = concat!(
   body.zen canvas#screen,
   body.is-fullscreen canvas#screen { max-height: 100dvh; max-width: 100vw; }
 
+  /* A keyboard stop outside the remote input target. No pointer hit area over the stream. */
+  #remote-entry, #remote-hint {
+    position: fixed;
+    left: 10px;
+    top: calc(46px + env(safe-area-inset-top, 0px));
+    z-index: 51;
+    max-width: calc(100vw - 100px);
+    padding: 7px 10px;
+    border: 1px solid var(--border-hi);
+    border-radius: 8px;
+    background: var(--surface-solid);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+  }
+  #remote-entry:not(:focus), #remote-hint { clip-path: inset(50%); pointer-events: none; }
+  #screen:focus-visible + #remote-hint, body:has(#mobile-ime:focus-visible) #remote-hint { clip-path: none; }
+  #remote-entry:focus, #panel :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+
   /* Virtual Trackpad Monochrome Pointer */
   #vcursor {
     position: fixed;
@@ -142,6 +161,7 @@ pub const STUDIO_HTML: &str = concat!(
   }
   body.zen #topbar,
   body.is-fullscreen.mobile:not(.fs-bar-open) #topbar {
+    visibility: hidden;
     opacity: 0;
     pointer-events: none;
     transform: translateX(-50%) translateY(-14px);
@@ -959,6 +979,20 @@ pub const STUDIO_HTML: &str = concat!(
   }
   .qr-box svg { width: 100%; height: 100%; display: block; }
 
+  #unsent-ime {
+    position: fixed;
+    top: calc(86px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    z-index: 50;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-hi);
+    background: var(--surface-solid);
+    font-size: 13px;
+  }
+  #unsent-ime summary { cursor: pointer; }
+  #unsent-ime textarea { display: block; width: min(280px, 70vw); margin: 8px 0; user-select: text; }
+
   /* Subtle Monochrome Toast */
   #toast {
     position: fixed;
@@ -1565,7 +1599,7 @@ pub const STUDIO_HTML: &str = concat!(
   <button class="tbtn icon" id="btn-zen" title="隐藏顶栏">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
   </button>
-  <button class="tbtn icon" id="btn-panel" title="设置与插件">
+  <button class="tbtn icon" id="btn-panel" title="设置与插件" aria-controls="panel" aria-expanded="false">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg>
   </button>
 </header>
@@ -1600,9 +1634,16 @@ pub const STUDIO_HTML: &str = concat!(
 </div>
 
 <!-- Remote Monitor Stage -->
+<details id="unsent-ime" hidden>
+  <summary>查看未发送的输入</summary>
+  <textarea class="inp" readonly autocomplete="off" spellcheck="false" aria-label="未发送的输入（仅本地）"></textarea>
+  <button class="btn" type="button">清除</button>
+</details>
 <main id="stage">
+  <button type="button" id="remote-entry" aria-controls="screen">控制远端键盘 · F8 返回本地，再按 F8 发送 F8</button>
   <div id="canvas-frame">
-    <canvas id="screen" width="1280" height="720" tabindex="0"></canvas>
+    <canvas id="screen" width="1280" height="720" tabindex="-1" inputmode="none" spellcheck="false" aria-label="远端画面" aria-describedby="remote-hint"></canvas>
+    <span id="remote-hint">远端键盘 · F8 返回本地</span>
   </div>
 </main>
 
@@ -1636,7 +1677,7 @@ pub const STUDIO_HTML: &str = concat!(
     <button class="kchip" data-key="ArrowRight">→</button>
   </div>
   <div class="kstrip-ime-row">
-    <input id="mobile-ime" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="输入文字（支持中英文/语音，回车发送）" />
+    <input id="mobile-ime" type="text" tabindex="-1" aria-describedby="remote-hint" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="输入文字（支持中英文/语音，回车发送）" />
     <button id="btn-ime-send" type="button">发送</button>
   </div>
 </div>
@@ -1654,7 +1695,7 @@ pub const STUDIO_HTML: &str = concat!(
 <div id="backdrop"></div>
 
 <!-- Minimal Monochrome Settings Panel -->
-<aside id="panel">
+<aside id="panel" aria-label="设置与插件" inert>
   <div class="panel-head">
     <div class="seg" style="flex:1;">
       <button class="tab-btn active" data-tab="p-display">显示</button>
@@ -1795,10 +1836,9 @@ pub const STUDIO_HTML: &str = concat!(
   function syncViewport() {
     const mobile = window.innerWidth <= 900;
     document.body.classList.toggle('mobile', mobile);
-    if (mobile && !wasMobile) {
-      document.body.classList.remove('panel-open');
-      const pb = document.getElementById('btn-panel');
-      if (pb) pb.classList.remove('active');
+    if (mobile !== wasMobile && document.body.classList.contains('panel-open')) {
+      if (mobile) setPanelOpen(false);
+      else isolatePanel(false);
     }
     wasMobile = mobile;
     if (isPopout) document.body.classList.add('zen');
@@ -2146,6 +2186,30 @@ pub const STUDIO_HTML: &str = concat!(
   let moveDirty = false;
   let heldButtonsMask = 0;
   const heldKeys = new Map();
+  let shiftSoloCandidate = false, lastShiftUpTs = 0;
+  let enterKey = null;
+
+  function releaseKeyboard() {
+    enterKey = null;
+    if (heldKeys.size && ws && ws.readyState === 1) {
+      if (fastMove) flushPendingMove();
+      for (const [key, code] of heldKeys) {
+        ws.send(JSON.stringify({ type: 'key', key, code, pressed: false }));
+      }
+    }
+    heldKeys.clear();
+    physicalKeys.clear();
+    shiftSoloCandidate = false;
+    lastShiftUpTs = 0;
+    if (composition && document.activeElement === composition.field) {
+      // A window blur, visibility change or socket replacement may leave the
+      // field focused. Clearing it turns a late IME commit into plain insertText.
+      composition.socket = null;
+    } else {
+      composition = null;
+    }
+    commitEcho = null;
+  }
 
   function releaseAllInputs() {
     if (fastMove) {
@@ -2161,15 +2225,13 @@ pub const STUDIO_HTML: &str = concat!(
           ws.send(inputBuf);
         }
       }
-      for (const [k, code] of heldKeys.entries()) {
-        ws.send(JSON.stringify({ type: 'key', key: k, code, pressed: false }));
-      }
     }
     heldButtonsMask = 0;
-    heldKeys.clear();
+    releaseKeyboard();
   }
 
   window.addEventListener('blur', releaseAllInputs);
+  canvas.addEventListener('blur', releaseKeyboard);
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
@@ -2211,6 +2273,7 @@ pub const STUDIO_HTML: &str = concat!(
     // releaseAllInputs only sends releases while the old socket is writable.
     clipSync.pause();
     releaseAllInputs();
+    unsent?.discard();
     cancelScheduledMove();
     moveDirty = false;
     if (traceMoves) { moveTimes.clear(); frameTimes.clear(); pendingSeq = null; }
@@ -2499,9 +2562,6 @@ pub const STUDIO_HTML: &str = concat!(
     ws.send(JSON.stringify({ type: 'key', key: keyName, code, pressed: false }));
   }
 
-  let shiftSoloCandidate = false;
-  let lastShiftUpTs = 0;
-
   const region = createRegionCapture({
     canvas, showToast, fullScreenPng: triggerSnapshotDownload,
     allowed: () => isAuthenticated && ws?.readyState === 1 && pluginEnabledMap['capture.lossless_snapshot'] === true,
@@ -2527,12 +2587,26 @@ pub const STUDIO_HTML: &str = concat!(
   });
 
   window.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    commitEcho = null;
+    if (e.key === 'F8' && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey &&
+        (e.target === canvas || e.target === ime) && !composition?.socket && !heldKeys.has('F8')) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) {
+        releaseAllInputs();
+        if (e.target === ime) setKeyStripOpen(false);
+        document.getElementById('remote-entry').focus({preventScroll:true});
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       const qdp = document.getElementById('qd-picker');
       if (qdp && qdp.classList.contains('open')) {
         e.preventDefault();
+        e.stopPropagation();
         setQuickPickerOpen(false);
-        canvas.focus();
+        document.getElementById('qd-edit').focus();
         return;
       }
       const wm = document.getElementById('win-modal');
@@ -2548,6 +2622,11 @@ pub const STUDIO_HTML: &str = concat!(
       if (cp.classList.contains('open')) {
         e.preventDefault();
         clipSync.close();
+        return;
+      }
+      if (e.target.closest?.('#panel') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        setPanelOpen(false);
         return;
       }
     }
@@ -2568,21 +2647,29 @@ pub const STUDIO_HTML: &str = concat!(
       return;
     }
     if (!inField) {
-      if (e.key === 'Shift' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        shiftSoloCandidate = true;
-      } else if (e.key !== 'Shift') {
+      if (e.key === 'Shift' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !heldKeys.has('Shift')) {
+        shiftSoloCandidate = e.target;
+      } else if (e.key !== 'Shift' || !e.repeat) {
         shiftSoloCandidate = false;
       }
     }
   }, true);
 
   window.addEventListener('keyup', (e) => {
+    if (enterKey && e.target !== entry && physicalKey(e) === enterKey.id) enterKey = null;
+    // A redirected keyup may never reach the canvas. Don't consume local field events.
+    if (e.target !== canvas && !clipSync.keyUp(e)) releaseKey(e);
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     const inField = (tag === 'INPUT' || tag === 'TEXTAREA') && document.activeElement.id !== 'mobile-ime';
-    if (!inField && e.key === 'Shift' && shiftSoloCandidate) {
+    if (e.key === 'Shift' && shiftSoloCandidate) {
+      const sameTarget = shiftSoloCandidate === e.target;
       shiftSoloCandidate = false;
+      if (inField || !sameTarget) {
+        lastShiftUpTs = 0;
+        return;
+      }
       const now = performance.now();
-      if (now - lastShiftUpTs <= 300) {
+      if (lastShiftUpTs && now - lastShiftUpTs <= 300) {
         lastShiftUpTs = 0;
         toggleRemoteIme();
       } else {
@@ -2593,37 +2680,74 @@ pub const STUDIO_HTML: &str = concat!(
 
   canvas.addEventListener('keydown', (e) => {
     if (!ws || ws.readyState !== 1) return;
+    e.stopPropagation?.();
+    // Let the browser finish IME/dead-key composition; never forward its preedit.
+    if (e.isComposing || e.keyCode === 229 || e.key === 'Process' || e.key === 'Dead' ||
+        e.key === 'Unidentified' || composition?.socket) return;
     if (clipSync.keyDown(e)) return;
-    if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'Space') {
-      e.preventDefault();
-      return;
-    }
     e.preventDefault();
-    const code = e.keyCode || 0;
-    if (fastMove) flushPendingMove();
-    heldKeys.set(e.key, code);
-    ws.send(JSON.stringify({ type: 'key', key: e.key, code, pressed: true }));
+    if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'Space') return;
+    pressKey(e);
   });
 
   canvas.addEventListener('keyup', (e) => {
     if (!ws || ws.readyState !== 1) return;
-    e.preventDefault();
-    if (clipSync.keyUp(e)) return;
-    const code = e.keyCode || 0;
-    if (fastMove) flushPendingMove();
-    heldKeys.delete(e.key);
-    ws.send(JSON.stringify({ type: 'key', key: e.key, code, pressed: false }));
+    if (clipSync.keyUp(e) || releaseKey(e)) e.preventDefault();
   });
+
+  // Physical key -> original wire key. The label can change before keyup (Shift+A -> a).
+  const physicalKeys = new Map();
+  let composition = null, commitEcho = null, unsent = null;
+
+  function physicalKey(e) {
+    return e.code && e.code !== 'Unidentified' ? e.code :
+      `${e.location || 0}:${e.keyCode || e.key.toLowerCase()}`;
+  }
+
+  function pressKey(e) {
+    const id = physicalKey(e);
+    const previous = physicalKeys.get(id);
+    if (previous === undefined && e.repeat) return; // stale repeat after blur/reconnect
+    if (previous === null || (previous === undefined && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        /[^\x00-\x7f]/u.test(e.key))) {
+      physicalKeys.set(id, null); // Unicode text has no wire keyup.
+      sendImeText(e.key);
+      return;
+    }
+    const key = previous ?? e.key;
+    physicalKeys.set(id, key);
+    if (previous === undefined && heldKeys.has(key)) return;
+    const code = heldKeys.get(key) ?? (e.keyCode || 0);
+    if (fastMove) flushPendingMove();
+    heldKeys.set(key, code);
+    ws.send(JSON.stringify({ type: 'key', key, code, pressed: true }));
+  }
+
+  function releaseKey(e) {
+    const id = physicalKey(e);
+    // Tab can move focus here between a local keydown and its keyup.
+    if (!physicalKeys.has(id)) return false;
+    const key = physicalKeys.get(id);
+    physicalKeys.delete(id);
+    if (key === null) return true;
+    // Two physical Controls share a single remote hold.
+    for (const other of physicalKeys.values()) if (other === key) return true;
+    const code = heldKeys.get(key);
+    heldKeys.delete(key);
+    if (code !== undefined && ws?.readyState === 1) {
+      if (fastMove) flushPendingMove();
+      ws.send(JSON.stringify({ type: 'key', key, code, pressed: false }));
+    }
+    return true;
+  }
 
   // Mobile Soft Keyboard Bridge & IME Input Bar
   const ime = document.getElementById('mobile-ime');
   const keyStrip = document.getElementById('key-strip');
   const imeSendBtn = document.getElementById('btn-ime-send');
-  let imeComposing = false;
-  let imeLockUntil = 0;
 
   function sendImeText(raw) {
-    if (!raw || !ws || ws.readyState !== 1) return;
+    if (!raw || !ws || ws.readyState !== 1 || document.hidden || region.blocked()) return;
     if (fastMove) flushPendingMove();
     ws.send(JSON.stringify({ type: 'text', text: raw }));
   }
@@ -2654,23 +2778,120 @@ pub const STUDIO_HTML: &str = concat!(
   }
   document.getElementById('btn-kbd').onclick = () => setKeyStripOpen(!keyStrip.classList.contains('open'));
 
-  ime.addEventListener('compositionstart', () => { imeComposing = true; });
-  ime.addEventListener('compositionend', (e) => {
-    imeComposing = false;
-    imeLockUntil = performance.now() + 50;
-    const text = ime.value || e.data || '';
-    if (text) sendImeText(text);
-    ime.value = '';
-  });
-  ime.addEventListener('input', (e) => {
-    if (imeComposing || e.isComposing || performance.now() < imeLockUntil) return;
-    if (ime.value) {
-      sendImeText(ime.value);
+  // A canvas isn't an editable field. EditContext supplies native desktop IME
+  // commits without moving focus to a hidden input or intercepting pointer events.
+  function bindText(target, field, editContext = false) {
+    // EditContext sends the final textupdate *before* compositionend with no
+    // isComposing flag. Ignore it even if teardown already retired the commit.
+    let editing = false, beforeEdit = false;
+    const commit = text => {
+      if (!text || document.activeElement !== field) return;
+      if (field === canvas && clipSync.defer(() => sendImeText(text))) return;
+      sendImeText(text);
+    };
+    const interrupted = text => {
+      if (document.activeElement !== field) return;
+      showToast('上次输入已中断，未发送');
+      // A replacement preedit can arrive without a new compositionstart. Keep
+      // the ambiguous commit recoverable locally; never requeue it on a socket.
+      if (!text || ws?.readyState !== 1 || document.hidden || region.blocked()) return;
+      const notice = document.getElementById('unsent-ime');
+      const draft = notice.querySelector('textarea');
+      notice.open = false;
+      notice.hidden = false;
+      draft.value = text;
+      const discard = () => {
+        draft.value = '';
+        notice.open = false;
+        notice.hidden = true;
+        unsent = null;
+      };
+      unsent = { field, draft, discard };
+      notice.querySelector('button').onclick = discard;
+    };
+    const clear = () => {
+      if (field === ime) ime.value = '';
+      if (editContext) {
+        target.updateText(0, target.text.length, '');
+        target.updateSelection(0, 0);
+      }
+    };
+    target.addEventListener('compositionstart', () => {
+      editing = true;
+      beforeEdit = false;
+      composition = { target, field, socket: ws?.readyState === 1 ? ws : null };
+      commitEcho = null;
+    });
+    target.addEventListener('compositionend', e => {
+      editing = false;
+      const active = composition?.target === target ? composition : null;
+      if (active) composition = null;
+      const text = e.data ?? (field === ime ? ime.value : '');
+      clear();
+      if (!text) return;
+      if (!editContext) commitEcho = { target, text, at: performance.now() };
+      if (active?.socket && active.socket === ws) commit(text);
+      else if (active) interrupted(text);
+    });
+    // A separate native edit can repeat the exact same character immediately.
+    // A trailing input without a new edit still uses the matching-echo guard.
+    const independentEdit = e => ['insertText','insertReplacementText','insertFromPaste'].includes(e.inputType);
+    if (!editContext) target.addEventListener('beforeinput', e => {
+      beforeEdit = !e.isComposing && independentEdit(e);
+      if (beforeEdit) commitEcho = null;
+    });
+    target.addEventListener(editContext ? 'textupdate' : 'input', e => {
+      const separate = beforeEdit;
+      beforeEdit = false;
+      if ((editContext && editing) || e.isComposing) return;
+      if (composition?.target === target) {
+        // Plain typing can append to the retired preedit ("ni" + "a"). Only
+        // the independent insertion belongs to the new stream, never the prefix.
+        if (composition.socket || (!separate && (field !== ime || !independentEdit(e)))) return;
+        composition = null;
+        editing = false;
+        const draft = field === ime ? ime.value : e.data;
+        clear();
+        if (e.data) commit(e.data);
+        else interrupted(draft); // No reliable delta; never send the retired field value.
+        return;
+      }
+      const text = editContext ? e.text : (field === ime ? ime.value : e.data);
+      clear();
+      const echo = commitEcho;
+      commitEcho = null;
+      if (!editContext && !separate) {
+        // compositionend owns the commit. Tagged updates (even after a newer
+        // composition) aren't standalone insertions and must not replay it.
+        if (e.inputType === 'insertCompositionText' || e.inputType === 'insertFromComposition') return;
+        // Chromium exposes unsupported input types as ''. Only match one bare
+        // echo while the exact interrupted text is still recoverable locally.
+        if (!e.inputType && unsent?.field === field && unsent.draft.value === text) {
+          unsent.field = null;
+          return;
+        }
+      }
+      if (echo?.target === target && text === echo.text && performance.now() - echo.at < 50) return;
+      commit(text);
+    });
+  }
+  bindText(ime, ime);
+  bindText(canvas, canvas);
+  ime.addEventListener('blur', () => {
+    if (document.activeElement === ime) return; // window blur, not a change of field
+    if (composition?.target === ime) {
+      composition = null;
       ime.value = '';
     }
+    commitEcho = null;
   });
+  if (window.EditContext && 'editContext' in canvas) {
+    const context = new EditContext();
+    canvas.editContext = context;
+    bindText(context, canvas, true);
+  }
   ime.addEventListener('keydown', (e) => {
-    if (imeComposing || e.isComposing) return;
+    if (composition?.target === ime || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       if (ime.value) {
@@ -2693,6 +2914,7 @@ pub const STUDIO_HTML: &str = concat!(
   });
   imeSendBtn.addEventListener('pointerdown', (e) => e.preventDefault());
   imeSendBtn.onclick = () => {
+    if (composition?.target === ime) return;
     if (ime.value) {
       sendImeText(ime.value);
       ime.value = '';
@@ -3178,7 +3400,7 @@ pub const STUDIO_HTML: &str = concat!(
       };
       group.querySelector('.wm-view').onclick = () => {
         if (mon.id !== currentMon) connectStream(mon.id);
-        closeWindowManager();
+        returnToMonitor();
       };
       for (const el of [screen, group]) {
         el.dataset.monId = String(mon.id);
@@ -3262,7 +3484,7 @@ pub const STUDIO_HTML: &str = concat!(
       }
       if (action === 'activate') {
         if (target.id !== currentMon) connectStream(target.id);
-        closeWindowManager();
+        returnToMonitor();
         showToast(`已聚焦 · ${target.name}：${title.length > 48 ? title.slice(0, 48) + '…' : title}`, true);
         return;
       }
@@ -3307,6 +3529,12 @@ pub const STUDIO_HTML: &str = concat!(
     }
   }
 
+  function returnToMonitor() {
+    if (panel.hasAttribute('aria-modal')) setPanelOpen(false);
+    wmReturn = null;
+    closeWindowManager();
+  }
+
   function closeWindowManager() {
     ++wmRevision;
     closeWmActions(false);
@@ -3314,10 +3542,19 @@ pub const STUDIO_HTML: &str = concat!(
     setWmBusy(null);
     winModal.classList.remove('open');
     qdItemsEl.querySelector('[data-item="win_mgr"]')?.classList.remove('active');
-    canvas.focus();
+    restoreInputFocus(wmReturn);
+    wmReturn = null;
   }
 
+  function restoreInputFocus(invoker) {
+    if (!invoker || invoker === document.body || invoker === canvas) return canvas.focus();
+    if (invoker.isConnected && !invoker.closest('[inert]')) invoker.focus();
+    if (document.activeElement !== invoker) document.getElementById('remote-entry').focus();
+  }
+
+  let wmReturn = null;
   function openWindowManager() {
+    wmReturn = document.activeElement;
     releaseAllInputs();
     setQuickPickerOpen(false);
     wmScope = null;
@@ -3436,6 +3673,7 @@ pub const STUDIO_HTML: &str = concat!(
       generation++;
       target++;
       barrier = null;
+      intercepted.clear();
       controller?.abort();
       full = true;
       if (forget) {
@@ -3669,10 +3907,8 @@ pub const STUDIO_HTML: &str = concat!(
         sendKeyTap(e.key, e.keyCode || (e.code === 'Insert' ? 45 : 86));
         for (const mod of missing.reverse()) key(mod, false);
         // In particular, Enter typed immediately after paste must not run first.
-        for (const [name, code, pressed] of after) {
-          if (pressed) heldKeys.set(name, code); else heldKeys.delete(name);
-          key([name, code], pressed);
-        }
+        // Use the same physical-key and Unicode paths as immediate input.
+        for (const forward of after) forward();
       };
       return enqueue(true, (api, check) => reconcile(api, check, {text, current, send}))
         .finally(() => { if (barrier === after) barrier = null; });
@@ -3681,17 +3917,21 @@ pub const STUDIO_HTML: &str = concat!(
       target++;
       barrier = null;
     }
+    function defer(forward) {
+      if (!barrier || !active()) return false;
+      if (barrier.length >= 128) {
+        cancelPaste();
+        feedback('粘贴等待时间过长，已取消后续按键');
+      } else {
+        barrier.push(forward);
+      }
+      return true;
+    }
     function keyDown(e) {
       const shortcut = !e.altKey && (((e.ctrlKey || e.metaKey) && e.code === 'KeyV') ||
         (e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'Insert'));
-      if (barrier && !shortcut && active() && e.key !== 'Escape') {
+      if (!shortcut && e.key !== 'Escape' && defer(() => pressKey(e))) {
         e.preventDefault();
-        if (barrier.length >= 128) {
-          cancelPaste();
-          feedback('粘贴等待时间过长，已取消后续按键');
-          return true;
-        }
-        barrier.push([e.key, e.keyCode || 0, true]);
         return true;
       }
       if (!shortcut || !active()) {
@@ -3711,21 +3951,22 @@ pub const STUDIO_HTML: &str = concat!(
       return true;
     }
     function keyUp(e) {
+      if (physicalKeys.has(physicalKey(e))) return false;
       if (intercepted.delete(e.code)) return true;
-      if (!barrier || heldKeys.has(e.key)) return false;
-      barrier.push([e.key, e.keyCode || 0, false]);
-      return true;
+      return defer(() => releaseKey(e));
     }
     canvas.addEventListener('pointerdown', cancelPaste);
     canvas.addEventListener('blur', cancelPaste);
     canvas.addEventListener('paste', e => {
-      if (!active() || !e.clipboardData?.types.includes('text/plain')) return;
+      if (!active() || !e.clipboardData?.types?.includes('text/plain')) return;
       e.preventDefault();
       pasteChord({key:'v', code:'KeyV', ctrlKey:true}, e.clipboardData.getData('text/plain'));
     });
 
     // Manual operations are explicit, bridge-only and isolated from the automatic cursor.
+    let clipReturn = null;
     function open() {
+      clipReturn = document.activeElement;
       pause();
       releaseAllInputs();
       updateSwitch();
@@ -3738,7 +3979,9 @@ pub const STUDIO_HTML: &str = concat!(
       area.value = '';
       draft++;
       feedback();
-      canvas.focus();
+      if (clipReturn && clipReturn !== canvas) restoreInputFocus(clipReturn);
+      else canvas.focus();
+      clipReturn = null;
       resume();
     }
     function manual(work) {
@@ -3785,18 +4028,77 @@ pub const STUDIO_HTML: &str = concat!(
     toggleBtn.onclick = toggle;
     modal.onclick = byId('btn-clip-close').onclick = close;
     help.onclick = byId('btn-clip-mob').onclick = open;
-    return {open, close, pause, resume, keyDown, keyUp, enabled,
+    return {open, close, pause, resume, keyDown, keyUp, defer, enabled,
       toggle, setPlugin, applyPlugin, isSetting, version: () => settingsVersion};
   })();
 
   // Top Bar & Side Panel Controls
+  const entry = document.getElementById('remote-entry');
+  entry.onclick = () => {
+    if (ws?.readyState !== 1) return showToast('请等待远端连接');
+    canvas.focus({preventScroll:true});
+  };
+  entry.onblur = () => { enterKey = null; };
+  entry.onkeydown = e => {
+    if (!e.repeat) enterKey = null;
+    if (!['Enter',' ','F8'].includes(e.key)) return;
+    // A button's native click can precede keyup, even for modified Enter.
+    e.preventDefault();
+    if (e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (ws?.readyState !== 1) return showToast('请等待远端连接');
+    enterKey = {id:physicalKey(e), key:e.key, socket:ws};
+  };
+  entry.onkeyup = e => {
+    if (e.key === ' ') e.preventDefault();
+    if (!enterKey || enterKey.id !== physicalKey(e)) return;
+    const pressed = enterKey;
+    enterKey = null;
+    if (e.key !== pressed.key || document.activeElement !== entry || e.isComposing ||
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    if (pressed.socket !== ws || ws?.readyState !== 1) return showToast('请等待远端连接');
+    entry.click();
+    if (e.key === 'F8' && document.activeElement === canvas) sendKeyTap('F8',119);
+  };
+
+  const panel = document.getElementById('panel');
+  const panelButton = document.getElementById('btn-panel');
+  function isolatePanel(modal) {
+    for (const id of ['topbar','zen-pill','quick-dock','qd-picker','stage','vmouse-pod',
+                      'key-strip','touch-bar','unsent-ime']) document.getElementById(id).inert = modal;
+    if (modal) {
+      panel.setAttribute('role','dialog');
+      panel.setAttribute('aria-modal','true');
+    } else {
+      panel.removeAttribute('role');
+      panel.removeAttribute('aria-modal');
+    }
+  }
+  panel.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || !panel.hasAttribute('aria-modal')) return;
+    const stops = [...panel.querySelectorAll('button:enabled,input:enabled,select:enabled,a[href]')]
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+    if (e.target === (e.shiftKey ? stops[0] : stops.at(-1))) {
+      e.preventDefault();
+      (e.shiftKey ? stops.at(-1) : stops[0]).focus();
+    }
+  });
   function setPanelOpen(open) {
+    if (open === document.body.classList.contains('panel-open')) return;
     if (open && keyStrip.classList.contains('open')) setKeyStripOpen(false);
     document.body.classList.toggle('panel-open', open);
-    document.getElementById('btn-panel').classList.toggle('active', open);
+    panelButton.classList.toggle('active', open);
+    panelButton.setAttribute('aria-expanded', String(open));
+    panel.inert = !open;
+    isolatePanel(open && document.body.classList.contains('mobile'));
     if (open) {
+      setQuickPickerOpen(false);
+      panel.querySelector('.tab-btn.active').focus({preventScroll:true});
       thumbEpoch = Date.now();
       setTimeout(renderDisplayPane, 40);
+    } else if (!document.querySelector('.modal-mask.open, dialog[open]')) {
+      const invoker = getComputedStyle(panelButton).visibility === 'hidden' ? document.getElementById('zen-pill') : panelButton;
+      invoker.focus({preventScroll:true});
     }
   }
   document.getElementById('btn-panel').onclick = () => setPanelOpen(!document.body.classList.contains('panel-open'));
@@ -3816,15 +4118,20 @@ pub const STUDIO_HTML: &str = concat!(
   document.getElementById('btn-zen').onclick = () => {
     document.body.classList.remove('fs-bar-open');
     document.body.classList.add('zen');
+    document.getElementById('zen-pill').focus({preventScroll:true});
   };
   document.getElementById('zen-pill').onclick = () => {
-    if (document.body.classList.contains('zen')) {
-      document.body.classList.remove('zen');
-    } else if (document.body.classList.contains('is-fullscreen')) {
+    document.body.classList.remove('zen');
+    if (document.body.matches('.is-fullscreen.mobile')) {
       document.body.classList.add('fs-bar-open');
       if (fsBarTimer) clearTimeout(fsBarTimer);
-      fsBarTimer = setTimeout(() => document.body.classList.remove('fs-bar-open'), 4500);
+      fsBarTimer = setTimeout(() => {
+        const inBar = document.activeElement.closest('#topbar');
+        document.body.classList.remove('fs-bar-open');
+        if (inBar && document.body.matches('.is-fullscreen.mobile')) document.getElementById('zen-pill').focus();
+      }, 4500);
     }
+    document.getElementById('btn-zen').focus({preventScroll:true});
   };
   document.getElementById('btn-fs').onclick = () => {
     const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
