@@ -1040,6 +1040,8 @@ dependencies = [
  "axum",
  "bytes",
  "clap",
+ "getrandom 0.2.17",
+ "libc",
  "omnidesk-ai",
  "omnidesk-codecs",
  "omnidesk-core",

@@ -828,6 +828,19 @@ pub const STUDIO_HTML: &str = concat!(
   }
   .sub { color: var(--muted); font-size: 11px; line-height: 1.4; }
 
+  #mic-banner:not([hidden]) {
+    position: fixed; z-index: 500; top: calc(54px + env(safe-area-inset-top, 0px));
+    left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 16px);
+    display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px;
+    background: #78350f; color: white; border: 1px solid #fef3c7; border-radius: 12px;
+    box-shadow: 0 4px 20px #0008; font-size: 14px; font-weight: 650;
+  }
+  #mic-banner[data-capturing="true"] { background: #b91c1c; border-color: #fecaca; }
+  #mic-stop { flex: none; color: #7f1d1d; background: white; height: 38px; font-size: 14px; font-weight: 700; }
+  #mic-indicator { min-width: 0; overflow-wrap: anywhere; }
+  #mic-start:disabled { opacity: .5; cursor: default; }
+  #mic-status { overflow-wrap: anywhere; }
+
   .inp {
     width: 100%;
     background: #09090b;
@@ -1446,6 +1459,10 @@ pub const STUDIO_HTML: &str = concat!(
 </head>
 <body>
 <div id="toast" role="status"></div>
+<div id="mic-banner" hidden>
+  <span id="mic-indicator" role="status" aria-live="assertive"></span>
+  <button type="button" class="btn" id="mic-stop">停止共享</button>
+</div>
 
 <!-- Unfamiliar IP Login Modal -->
 <div class="modal-mask" id="auth-gate">
@@ -1654,7 +1671,7 @@ pub const STUDIO_HTML: &str = concat!(
 <div id="backdrop"></div>
 
 <!-- Minimal Monochrome Settings Panel -->
-<aside id="panel">
+<aside id="panel" inert>
   <div class="panel-head">
     <div class="seg" style="flex:1;">
       <button class="tab-btn active" data-tab="p-display">显示</button>
@@ -1763,6 +1780,15 @@ pub const STUDIO_HTML: &str = concat!(
       </div>
       <div id="recent-files" style="display:none;flex-direction:column;gap:4px;border-top:1px solid var(--border);padding-top:6px;"></div>
     </div>
+    <div class="group" id="mic-panel">
+      <div class="row">
+        <label for="mic-allow">允许麦克风映射（主机）</label>
+        <label class="sw"><input type="checkbox" id="mic-allow" disabled><span class="sw-track"></span></label>
+      </div>
+      <div class="sub">仅点击开始后共享。远端应用可通过 OmniDesk_Microphone 收听；切屏或离开页面即停止。</div>
+      <button class="btn solid" type="button" id="mic-start" disabled>开始共享本机麦克风</button>
+      <div class="sub" role="status" id="mic-status">已关闭 · 需要主机配置安全来源</div>
+    </div>
     <div class="group" id="plugin-list"></div>
     <div class="group">
       <div class="row">
@@ -1795,11 +1821,7 @@ pub const STUDIO_HTML: &str = concat!(
   function syncViewport() {
     const mobile = window.innerWidth <= 900;
     document.body.classList.toggle('mobile', mobile);
-    if (mobile && !wasMobile) {
-      document.body.classList.remove('panel-open');
-      const pb = document.getElementById('btn-panel');
-      if (pb) pb.classList.remove('active');
-    }
+    if (mobile && !wasMobile) setPanelOpen(false);
     wasMobile = mobile;
     if (isPopout) document.body.classList.add('zen');
   }
@@ -2232,6 +2254,7 @@ pub const STUDIO_HTML: &str = concat!(
     topbarEl.classList.add('offline');
 
     if (ws) {
+      mic.stop();
       const old = ws;
       ws = null;
       try { old.close(); } catch (_) {}
@@ -2254,6 +2277,7 @@ pub const STUDIO_HTML: &str = concat!(
       if (ws !== sock) return;
       endStreamInputs();
       region.invalidate('连接已断开');
+      mic.stop('桌面连接已断开');
       topbarEl.classList.add('offline');
       if (isAuthenticated) {
         reconnectTimer = setTimeout(() => connectStream(currentMon), reconnectDelay);
@@ -2268,7 +2292,8 @@ pub const STUDIO_HTML: &str = concat!(
         try {
           const msg = JSON.parse(ev.data);
           if (traceMoves && msg.event === 'move_timing') receiveTiming(msg);
-          if (msg.event === 'ime_status' && msg.ime) applyImeState(msg.ime);
+          if (msg.event === 'mic_ticket' && ws === sock) mic.ticket(msg.ticket);
+          else if (msg.event === 'ime_status' && msg.ime) applyImeState(msg.ime);
           else if (msg.event === 'stream_telemetry') serverRttMs = msg.rtt_ms || 0;
         } catch (_) {}
       }
@@ -3792,6 +3817,8 @@ pub const STUDIO_HTML: &str = concat!(
   // Top Bar & Side Panel Controls
   function setPanelOpen(open) {
     if (open && keyStrip.classList.contains('open')) setKeyStripOpen(false);
+    // Opacity and pointer-events do not prevent Tab or keyboard activation.
+    document.getElementById('panel').inert = !open;
     document.body.classList.toggle('panel-open', open);
     document.getElementById('btn-panel').classList.toggle('active', open);
     if (open) {
@@ -3944,6 +3971,220 @@ pub const STUDIO_HTML: &str = concat!(
       }
     }
   }, 5000);
+
+  // Microphone bridge: the plugin toggle only grants availability. Capture requires a trusted click.
+  const mic = (() => {
+    const id = 'audio.remote_microphone';
+    const allow = document.getElementById('mic-allow');
+    const start = document.getElementById('mic-start');
+    const status = document.getElementById('mic-status');
+    const banner = document.getElementById('mic-banner');
+    const indicator = document.getElementById('mic-indicator');
+    let session = null;
+
+    function phase(text, capturing) {
+      status.textContent = text;
+      indicator.textContent = '● ' + text;
+      banner.dataset.capturing = String(capturing);
+      banner.hidden = false;
+    }
+
+    function stop(reason = '') {
+      const s = session;
+      if (!s) return;
+      session = null; // Fence permission promises, old worklet messages and late socket callbacks first.
+      clearTimeout(s.timer);
+      s.stream?.getTracks().forEach(track => track.stop());
+      if (s.permission) s.permission.onchange = null;
+      s.socket?.close();
+      if (s.requested && s.desktop.readyState === 1) s.desktop.send('mic:stop');
+      if (s.node) {
+        s.node.port.onmessage = null;
+        s.node.port.close();
+        s.node.disconnect();
+      }
+      s.source?.disconnect();
+      s.context?.close().catch(() => {});
+      banner.hidden = true;
+      indicator.textContent = '';
+      status.textContent = reason ? `已停止 · ${reason}` : '已关闭';
+      start.disabled = !allow.checked || allow.disabled;
+      if (reason) showToast(status.textContent);
+    }
+
+    function policy(plugins) {
+      const p = plugins?.find(item => item.id === id);
+      allow.disabled = !p;
+      allow.checked = !!p?.enabled;
+      if (!allow.checked) stop();
+      start.disabled = !allow.checked || !!session;
+      if (!session) status.textContent = !p ? '已关闭 · 主机未配置安全来源' :
+        (allow.checked ? '已关闭 · 等待手动开始' : '已关闭 · 先允许映射，再点击开始');
+    }
+    allow.onchange = async () => {
+      const enabled = allow.checked;
+      if (!enabled) stop();
+      allow.disabled = start.disabled = true;
+      try {
+        const r = await fetch(`/api/plugins/${id}/toggle`, {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({enabled})
+        });
+        if (!r.ok || !(await r.json()).ok) throw new Error();
+        policy([{id, enabled}]);
+      } catch (_) {
+        policy(null);
+        status.textContent = '无法更新，请检查 HTTPS 来源和登录状态后刷新插件';
+      }
+    };
+
+    // Executed only in an AudioWorklet. At most two pending messages if the UI thread stalls.
+    function processorModule() {
+      class MicFrames extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.frame = new DataView(new ArrayBuffer(960));
+          this.pos = this.pending = 0;
+          this.port.onmessage = () => { this.pending--; };
+        }
+        process(inputs) {
+          const mono = inputs[0]?.[0];
+          if (!mono) return true;
+          for (const sample of mono) {
+            const value = Math.max(-1, Math.min(1, sample));
+            this.frame.setInt16(this.pos, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+            this.pos += 2;
+            if (this.pos === 960) {
+              if (this.pending < 2) {
+                const buffer = this.frame.buffer;
+                this.port.postMessage(buffer, [buffer]);
+                this.pending++;
+                this.frame = new DataView(new ArrayBuffer(960));
+              }
+              this.pos = 0;
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('omnidesk-mic', MicFrames);
+    }
+
+    function deadline(s, ms) {
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => { if (session === s) stop('等待超时'); }, ms);
+    }
+
+    async function watchPermission(s) {
+      // Some browsers only report revocation through the track's ended/mute events.
+      if (!navigator.permissions?.query) return;
+      try {
+        const permission = await navigator.permissions.query({name:'microphone'});
+        if (session !== s) return;
+        s.permission = permission;
+        permission.onchange = () => {
+          if (session === s && permission.state !== 'granted') stop('麦克风许可已撤销');
+        };
+        if (permission.state === 'denied') stop('麦克风许可已撤销');
+      } catch (_) { /* Permission descriptor unsupported. */ }
+    }
+
+    // Typing a word with Start still focused must not turn its next space into
+    // a trusted click. Keep direct Space/Enter and pointer activation native.
+    start.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229 ||
+          (e.key.length === 1 && e.key !== ' ' && !e.altKey && !e.ctrlKey && !e.metaKey)) start.blur();
+    });
+    start.onclick = async event => {
+      if (!event.isTrusted || navigator.userActivation?.isActive === false || session || start.disabled) return;
+      if (start.closest('[inert]')) return;
+      if (!isAuthenticated || !ws || ws.readyState !== 1 || document.hidden) {
+        status.textContent = '请先连接远程桌面'; return;
+      }
+      if (window.top !== window || !window.isSecureContext || location.protocol !== 'https:' ||
+          !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
+        status.textContent = '需要独立 HTTPS 页面和支持 AudioWorklet 的浏览器'; return;
+      }
+      const s = session = {desktop:ws, outstanding:0};
+      start.disabled = true;
+      phase('等待麦克风许可', false);
+      deadline(s, 30000);
+      let requesting = false;
+      try {
+        s.context = new AudioContext({sampleRate:24000, latencyHint:'interactive'});
+        if (s.context.sampleRate !== 24000 || !s.context.audioWorklet) throw new Error();
+        s.context.resume().catch(() => { if (session === s) stop('音频处理不可用'); });
+        requesting = true;
+        const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false});
+        if (session !== s) { stream.getTracks().forEach(track => track.stop()); return; }
+        requesting = false;
+        s.stream = stream;
+        phase('麦克风采集中 · 正在连接远端', true);
+        deadline(s, 12000);
+        const track = stream.getAudioTracks()[0];
+        if (!track || track.readyState !== 'live') return stop('麦克风不可用');
+        track.onended = track.onmute = () => { if (session === s) stop('设备或权限已中断'); };
+        watchPermission(s);
+        const url = URL.createObjectURL(new Blob([`(${processorModule.toString()})();`], {type:'text/javascript'}));
+        try { await s.context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+        if (session !== s) return;
+        if (ws !== s.desktop || ws.readyState !== 1 || document.hidden) return stop();
+        s.requested = true;
+        ws.send('mic:request');
+      } catch (err) {
+        if (session !== s) return;
+        const reason = {NotAllowedError:'浏览器或策略未允许麦克风',NotFoundError:'没有麦克风',
+          NotReadableError:'麦克风忙或不可用',SecurityError:'浏览器安全限制'};
+        stop(requesting ? (reason[err.name] || '无法打开麦克风') : '无法初始化音频处理');
+      }
+    };
+
+    function ticket(key) {
+      const s = session;
+      if (!s?.requested || s.socket || s.desktop !== ws) return;
+      if (!key) return stop('远端未允许映射或已有共享');
+      try { s.socket = new WebSocket(`wss://${location.host}/ws/microphone`); }
+      catch (_) { return stop('无法建立安全连接'); }
+      const audio = s.socket;
+      audio.onopen = () => { if (session === s) audio.send(key); };
+      audio.onerror = audio.onclose = () => { if (session === s) stop('音频通道已断开'); };
+      audio.onmessage = ({data}) => {
+        if (session !== s) return;
+        if (data === 'backend-error') return stop('远端虚拟麦克风不可用');
+        if ((data === 'ack' || data === 'drop') && s.outstanding > 0) {
+          s.outstanding--;
+          if (data === 'ack') {
+            if (!s.live) phase(`正在共享麦克风 → ${location.host}`, true);
+            s.live = true;
+            deadline(s, 3500);
+          }
+          return;
+        }
+        if (data !== 'ready' || s.node) return stop('音频通道异常');
+        try {
+          s.source = s.context.createMediaStreamSource(s.stream);
+          s.node = new AudioWorkletNode(s.context, 'omnidesk-mic', {
+            numberOfOutputs:0, channelCount:1, channelCountMode:'explicit'
+          });
+          s.node.onprocessorerror = () => { if (session === s) stop('音频处理已中断'); };
+          s.node.port.onmessage = ({data:pcm}) => {
+            if (session !== s) return;
+            s.node.port.postMessage(1);
+            if (ws !== s.desktop || ws.readyState !== 1 || audio.readyState !== 1 || document.hidden) return stop();
+            if (audio.bufferedAmount >= 4800 || s.outstanding >= 10) return;
+            audio.send(pcm);
+            s.outstanding++;
+          };
+          deadline(s, 3500);
+          s.source.connect(s.node);
+        } catch (_) { stop('无法连接音频处理器'); }
+      };
+    }
+
+    document.getElementById('mic-stop').onclick = () => stop();
+    window.addEventListener('pagehide', () => stop());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+    return {id, policy, stop, ticket};
+  })();
 
   const PLUGIN_LABELS = {
     'display.eco_idle_vrr': '智能静默降频',
@@ -4540,6 +4781,7 @@ pub const STUDIO_HTML: &str = concat!(
     try {
       const res = await fetch('/api/plugins').then(r => r.json());
       for (const p of res.plugins || []) clipSync.applyPlugin(p, version);
+      mic.policy(res.plugins);
       renderQuickDock();
     } catch (_) {}
   }
@@ -4550,7 +4792,9 @@ pub const STUDIO_HTML: &str = concat!(
     const res = await fetch('/api/plugins').then(r => r.json());
     const wrap = document.getElementById('plugin-list');
     wrap.innerHTML = '';
+    mic.policy(res.plugins);
     for (const p of res.plugins || []) {
+      if (p.id === mic.id) continue;
       clipSync.applyPlugin(p, version);
       const qid = PLUGIN_TO_QUICK_ID[p.id];
       const isPinned = qid ? quickDockPrefs.items.includes(qid) : false;
@@ -4623,6 +4867,7 @@ pub const STUDIO_HTML: &str = concat!(
   const otpInputs = Array.from(document.querySelectorAll('.otp-digit'));
 
   function openLoginGate(note, isPreview, totpRequired = true) {
+    if (!isPreview) mic.stop();
     document.getElementById('auth-ip-note').textContent = note;
     document.getElementById('auth-err').textContent = '';
     document.getElementById('btn-auth-cancel').style.display = isPreview ? 'inline-flex' : 'none';
