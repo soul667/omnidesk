@@ -28,8 +28,19 @@ pub struct TransferredFileItem {
 /// 5. `privacy.physical_curtain` — Blanks/dims physical lab monitors via RandR hardware LUT while keeping remote capture 100% full-brightness (Parsec Privacy Mode).
 /// 6. `capture.lossless_snapshot` — Direct raw framebuffer 4:4:4 lossless PNG snapshot exporter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PinnedAppItem {
+    pub id: String,
+    pub label: String,
+    pub app_class: String,
+    #[serde(default)]
+    pub title_hint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuickDockPrefs {
     pub items: Vec<String>,
+    #[serde(default)]
+    pub pinned_apps: Vec<PinnedAppItem>,
     #[serde(default)]
     pub collapsed: bool,
     #[serde(default = "default_y_ratio")]
@@ -46,12 +57,14 @@ impl Default for QuickDockPrefs {
             items: vec![
                 "win_mgr".into(),
                 "win_cage".into(),
+                "clip_sync".into(),
                 "ime".into(),
                 "curtain".into(),
                 "show_desktop".into(),
                 "clipboard".into(),
                 "snapshot".into(),
             ],
+            pinned_apps: Vec::new(),
             collapsed: false,
             y_ratio: 0.5,
         }
@@ -67,6 +80,7 @@ pub struct PracticalPluginsHub {
     pub physical_curtain: Arc<PluginTelemetryNode>,
     pub lossless_snapshot: Arc<PluginTelemetryNode>,
     pub window_cage: Arc<PluginTelemetryNode>,
+    pub clipboard_auto_sync: Arc<PluginTelemetryNode>,
     pub drop_dir: PathBuf,
     prefs_path: PathBuf,
     quick_dock: RwLock<QuickDockPrefs>,
@@ -151,6 +165,16 @@ impl PracticalPluginsHub {
         );
         kernel.register_telemetry_node(window_cage.clone());
 
+        let clipboard_auto_sync = PluginTelemetryNode::new(
+            "clipboard.auto_sync",
+            "共享剪贴板",
+            PluginKind::Input,
+            "Real-time bidirectional clipboard sync between local browser and remote OS clipboard",
+            true,
+            json!({ "poll_ms": 900 }),
+        );
+        kernel.register_telemetry_node(clipboard_auto_sync.clone());
+
         let prefs_path = resolve_config_file_path("omnidesk_quick_dock.json");
         let initial_prefs = std::fs::read_to_string(&prefs_path)
             .ok()
@@ -165,6 +189,7 @@ impl PracticalPluginsHub {
             physical_curtain,
             lossless_snapshot,
             window_cage,
+            clipboard_auto_sync,
             drop_dir,
             prefs_path,
             quick_dock: RwLock::new(initial_prefs),

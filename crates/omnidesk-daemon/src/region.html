@@ -1,0 +1,110 @@
+<style>
+  #rc, #rc-live {
+    color: var(--fg);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    touch-action: none;
+  }
+  #rc [hidden], #rc-live[hidden] { display: none; }
+  #rc {
+    position: fixed;
+    inset: 0;
+    width: 100%; height: 100%;
+    max-width: none; max-height: none;
+    border: none; background: transparent; overflow: hidden;
+  }
+  #rc::backdrop { background: transparent; }
+  #rc-area { position:absolute; inset:0; cursor:crosshair; }
+  #rc-area.empty { background:#0004; }
+  #rc-box {
+    position:absolute; cursor:move;
+    outline:1px solid #fff; box-shadow:0 0 0 200vmax #0009;
+  }
+  #rc-box i {
+    position:absolute; width:20px; height:20px; transform:translate(-50%,-50%);
+    display:grid; place-items:center;
+  }
+  #rc-box i::after {
+    content:''; width:8px; height:8px; border-radius:2px;
+    background:white; box-shadow:0 0 0 1px #0008;
+  }
+  #rc-bar, #rc-live, #rc-card {
+    background:var(--surface-solid); border:1px solid var(--border-hi);
+    border-radius:12px; box-shadow:0 8px 32px #0007;
+  }
+  #rc-bar, #rc-live, #rc-actions {
+    display:flex; gap:6px; align-items:center; justify-content:center; flex-wrap:wrap;
+  }
+  #rc-bar, #rc-live {
+    position:fixed; bottom:max(12px,env(safe-area-inset-bottom)); left:50%;
+    transform:translateX(-50%); width:max-content; max-width:calc(100vw - 16px); padding:7px;
+  }
+  #rc-bar.top, #rc-live.top { bottom:auto; top:max(12px, env(safe-area-inset-top)); }
+  #rc-live { z-index:230; }
+  #rc-live output, #rc-size { padding:0 5px; }
+  #rc-live output::before { content:'●'; margin-right:6px; color:var(--err); }
+  #rc-live.paused output::before { color:var(--muted); }
+  #rc select { background:var(--surface-solid); color:var(--fg); }
+  #rc .btn, #rc-live .btn { height:32px; font-size:12px; text-decoration:none; }
+  #rc .btn:disabled { opacity:.45; cursor:default; }
+  #rc-review {
+    position:absolute; inset:0; padding:10px; background:#000b;
+    display:grid; place-items:center;
+  }
+  #rc-card {
+    width:min(920px, 100%); max-height:calc(100dvh - 20px); padding:16px;
+    display:flex; flex-direction:column; gap:12px; min-width:0;
+    overflow:auto; touch-action:pan-y;
+  }
+  #rc-card > * { flex-shrink:0; }
+  #rc-info { text-align:center; line-height:1.6; color:var(--fg-2); }
+  #rc-media > * {
+    display:block; max-width:100%; max-height:50dvh; margin:auto; object-fit:contain;
+  }
+  #rc-keys { display:flex; gap:8px; overflow-x:auto; touch-action:pan-x; padding:3px; }
+  #rc-keys a { text-align:center; color:var(--fg-2); text-decoration:none; font-size:11px; }
+  #rc-keys img { display:block; width:100px; height:62px; object-fit:contain; margin-bottom:4px; }
+  #rc-keys a:hover { color:white; text-decoration:underline; }
+  @media (pointer:coarse) {
+    #rc .btn, #rc-live .btn { min-height:40px; }
+    #rc-box i { width:28px; height:28px; }
+  }
+</style>
+<dialog id="rc" aria-label="区域截图与录制">
+  <div id="rc-area" class="empty"><div id="rc-box" hidden></div></div>
+  <div id="rc-bar">
+    <span id="rc-size" aria-live="polite"></span>
+    <button class="btn" id="rc-flip" title="工具栏移至另一侧" aria-label="移动工具栏">↕</button>
+    <button class="btn" id="rc-cancel">取消</button>
+    <button class="btn" id="rc-full">原画全屏 PNG</button>
+    <button class="btn" id="rc-reset">重选</button>
+    <button class="btn solid" id="rc-shot">截图 PNG</button>
+    <select class="btn" id="rc-format" aria-label="录制格式"><option>GIF</option></select>
+    <select class="btn" id="rc-scale" aria-label="录制尺寸">
+      <option value="1920">清晰</option><option value="960">精简</option>
+    </select>
+    <button class="btn solid" id="rc-start">● 开始录制</button>
+  </div>
+  <div id="rc-review" hidden>
+    <div id="rc-card">
+      <div id="rc-info" role="status"></div>
+      <div id="rc-media"></div>
+      <div id="rc-strip" hidden>
+        <div>关键帧 · 点选保存单帧 PNG</div>
+        <div id="rc-keys"></div>
+      </div>
+      <div id="rc-actions">
+        <button class="btn" id="rc-close">关闭</button>
+        <button class="btn" id="rc-again">返回选区</button>
+        <a class="btn solid" id="rc-download" draggable="false" hidden></a>
+      </div>
+    </div>
+  </div>
+</dialog>
+<div id="rc-live" hidden>
+  <output id="rc-time"></output>
+  <button class="btn" id="rc-move" aria-label="移动录制栏">↕</button>
+  <button class="btn" id="rc-pause">暂停</button>
+  <button class="btn solid" id="rc-stop">停止并预览</button>
+  <button class="btn" id="rc-discard">放弃</button>
+</div>

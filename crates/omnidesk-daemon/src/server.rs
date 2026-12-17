@@ -1,4 +1,5 @@
 use crate::capture_scheduler::MonitorCaptureScheduler;
+use crate::clipboard::{Clipboard, Failure, Revision, System};
 use crate::ime_plugin::{ImeSwitchMode, ImeSwitcherPlugin};
 use crate::practical_plugins::{
     resolve_config_file_path, resolve_default_plugin_dir, PracticalPluginsHub, QuickDockPrefs,
@@ -28,11 +29,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
+use std::time::Instant;
+use tokio::sync::Mutex;
 use tower_http::cors::CorsLayer;
 use tracing::info;
 
@@ -54,7 +54,7 @@ pub struct AppState {
     pub ime_plugin: Arc<ImeSwitcherPlugin>,
     pub practical: Arc<PracticalPluginsHub>,
     pub clipboard_telemetry: Arc<PluginTelemetryNode>,
-    pub clipboard_cache: Arc<RwLock<String>>,
+    clipboard: Arc<Mutex<Clipboard>>,
     pub thumb_cache: Arc<RwLock<HashMap<MonitorId, (Instant, bytes::Bytes)>>>,
     pub hw_caps: HwEncoderCapability,
 }
@@ -106,6 +106,7 @@ pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Resul
         .route("/api/windows/move", post(api_windows_move))
         .route("/api/windows/activate", post(api_windows_activate))
         .route("/api/windows/close", post(api_windows_close))
+        .route("/api/windows/switch-app", post(api_windows_switch_app))
         .route("/api/clipboard", get(api_clipboard_get).post(api_clipboard_set))
         .route("/api/ai/dx-mouse", post(api_dx_mouse_act))
         .route("/api/ai/vlm", post(api_vlm_inspect))
@@ -504,123 +505,94 @@ struct ClipboardSetReq {
     text: String,
     #[serde(default)]
     type_into_focus: bool,
+    #[serde(default)]
+    automatic: bool,
+    base: Option<Revision>,
 }
 
-async fn api_clipboard_get(State(st): State<AppState>) -> impl IntoResponse {
-    if !st.clipboard_telemetry.enabled.load(Ordering::Relaxed) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "ok": false, "error": "剪贴板桥接插件已关闭" })),
-        );
-    }
+#[derive(Deserialize)]
+struct ClipboardGetQuery {
+    since: Option<u64>,
+    epoch: Option<String>,
+}
+
+fn clipboard_allowed(st: &AppState, automatic: bool) -> bool {
+    st.clipboard_telemetry.enabled.load(Ordering::Relaxed)
+        && (!automatic || st.practical.clipboard_auto_sync.enabled.load(Ordering::Relaxed))
+}
+
+fn clipboard_error(st: &AppState, failure: Failure) -> Response {
+    let (status, error) = match failure {
+        Failure::Disabled => (StatusCode::FORBIDDEN, "剪贴板桥接或自动同步已关闭"),
+        Failure::Conflict => (StatusCode::CONFLICT, "远端内容已变化，请重新同步"),
+        Failure::Read => (StatusCode::BAD_GATEWAY, "无法读取或验证远端剪贴板"),
+        Failure::Write => (StatusCode::BAD_GATEWAY, "未能确认远端剪贴板写入"),
+    };
+    st.clipboard_telemetry.record_err();
+    (status, Json(json!({"ok": false, "synced_os": false, "error": error,
+        "bridge": clipboard_allowed(st, false),
+        "auto_sync": st.practical.clipboard_auto_sync.enabled.load(Ordering::Relaxed)
+    }))).into_response()
+}
+
+async fn api_clipboard_get(
+    State(st): State<AppState>,
+    Query(q): Query<ClipboardGetQuery>,
+) -> Response {
+    let automatic = q.since.is_some();
     let t0 = Instant::now();
-    let text = read_os_clipboard()
-        .await
-        .unwrap_or_else(|| st.clipboard_cache.read().clone());
-    *st.clipboard_cache.write() = text.clone();
-    st.clipboard_telemetry
-        .record_ok(t0.elapsed().as_micros() as u64);
-    (StatusCode::OK, Json(json!({ "ok": true, "text": text })))
+    let mut clipboard = st.clipboard.lock().await;
+    if !clipboard_allowed(&st, automatic) {
+        return clipboard_error(&st, Failure::Disabled);
+    }
+    // Read through instead of trusting a cached sequence while a watcher sleeps.
+    let (rev, text) = match clipboard.observe().await {
+        Ok(snapshot) => snapshot,
+        Err(e) => return clipboard_error(&st, e),
+    };
+    if !clipboard_allowed(&st, automatic) {
+        return clipboard_error(&st, Failure::Disabled);
+    }
+    let changed = q.since != Some(rev.seq) || q.epoch.as_ref() != Some(&rev.epoch);
+    let mut body = json!({"ok": true, "changed": changed, "seq": rev.seq, "epoch": rev.epoch,
+        "auto_sync": clipboard_allowed(&st, true)});
+    if changed {
+        body["text"] = json!(text);
+    }
+    st.clipboard_telemetry.record_ok(t0.elapsed().as_micros() as u64);
+    ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
 
 async fn api_clipboard_set(
     State(st): State<AppState>,
     Json(req): Json<ClipboardSetReq>,
-) -> impl IntoResponse {
-    if !st.clipboard_telemetry.enabled.load(Ordering::Relaxed) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "ok": false, "error": "剪贴板桥接插件已关闭" })),
-        );
+) -> Response {
+    if req.automatic && (req.base.is_none() || req.type_into_focus) {
+        return clipboard_error(&st, Failure::Conflict);
     }
     let t0 = Instant::now();
-    *st.clipboard_cache.write() = req.text.clone();
-    let synced_os = write_os_clipboard(&req.text).await;
-
-    if req.type_into_focus && !req.text.is_empty() {
-        let mut ev = InputEvent::Text {
-            text: req.text.clone(),
-        };
-        if st.kernel.run_input_filters(&mut ev) {
-            let _ = st.input.inject(&ev, &st.kernel.monitors());
-        }
-    }
-
-    st.clipboard_telemetry
-        .record_ok(t0.elapsed().as_micros() as u64);
-    (
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "synced_os": synced_os,
-            "chars": req.text.chars().count(),
-        })),
-    )
-}
-
-async fn read_os_clipboard() -> Option<String> {
-    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
-        &[("pbpaste", &[])]
-    } else if cfg!(target_os = "windows") {
-        &[("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"])]
-    } else {
-        &[
-            ("xsel", &["-ob"]),
-            ("xclip", &["-selection", "clipboard", "-o"]),
-            ("wl-paste", &["-n"]),
-        ]
+    let mut clipboard = st.clipboard.lock().await;
+    let allowed = || clipboard_allowed(&st, req.automatic);
+    let rev = match clipboard.store(&req.text, req.base.as_ref(), allowed).await {
+        Ok(rev) => rev,
+        Err(e) => return clipboard_error(&st, e),
     };
-
-    for (bin, args) in candidates {
-        let mut cmd = tokio::process::Command::new(bin);
-        cmd.args(*args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_millis(550), cmd.output()).await {
-            if out.status.success() {
-                return Some(String::from_utf8_lossy(&out.stdout).into_owned());
-            }
-        }
+    if !allowed() {
+        return clipboard_error(&st, Failure::Disabled);
     }
-    None
-}
-
-async fn write_os_clipboard(text: &str) -> bool {
-    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
-        &[("pbcopy", &[])]
-    } else if cfg!(target_os = "windows") {
-        &[("clip", &[])]
-    } else {
-        &[
-            ("xsel", &["-ib"]),
-            ("xclip", &["-selection", "clipboard", "-i"]),
-            ("wl-copy", &[]),
-        ]
-    };
-
-    for (bin, args) in candidates {
-        let mut cmd = tokio::process::Command::new(bin);
-        cmd.args(*args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let Ok(mut child) = cmd.spawn() else {
-            continue;
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes()).await;
-            let _ = stdin.shutdown().await;
-            drop(stdin);
-        }
-        if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_millis(550), child.wait()).await
+    if req.type_into_focus {
+        let mut ev = InputEvent::Text { text: req.text.clone() };
+        if req.text.is_empty() || !st.kernel.run_input_filters(&mut ev)
+            || st.input.inject(&ev, &st.kernel.monitors()).is_err()
         {
-            if status.success() {
-                return true;
-            }
+            st.clipboard_telemetry.record_err();
+            return (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "synced_os": true,
+                "error": "剪贴板已写入，但直接输入失败"}))).into_response();
         }
     }
-    false
+    st.clipboard_telemetry.record_ok(t0.elapsed().as_micros() as u64);
+    Json(json!({"ok": true, "synced_os": true, "seq": rev.seq, "epoch": rev.epoch,
+        "auto_sync": clipboard_allowed(&st, true), "chars": req.text.chars().count()})).into_response()
 }
 
 async fn api_create_virtual_monitor(
@@ -783,6 +755,86 @@ async fn api_windows_close(Json(req): Json<WindowIdReq>) -> Json<Value> {
     }
 }
 
+#[derive(Deserialize)]
+struct SwitchAppReq {
+    app_class: String,
+    #[serde(default)]
+    title_hint: String,
+    #[serde(default)]
+    window_id: Option<u32>,
+}
+
+async fn api_windows_switch_app(
+    State(st): State<AppState>,
+    Json(req): Json<SwitchAppReq>,
+) -> Json<Value> {
+    let monitors = st.kernel.monitors();
+    let mons_clone = monitors.clone();
+    let app_q = req.app_class.trim().to_lowercase();
+    let title_q = req.title_hint.trim().to_lowercase();
+    let target_wid = req.window_id;
+
+    let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<omnidesk_platform::DesktopWindowInfo>> {
+        let wins = omnidesk_platform::list_desktop_windows(&mons_clone)?;
+        let picked = target_wid
+            .and_then(|wid| wins.iter().find(|w| w.id == wid).cloned())
+            .or_else(|| {
+                if !title_q.is_empty() {
+                    wins.iter()
+                        .find(|w| {
+                            w.app_class.to_lowercase() == app_q
+                                && w.title.to_lowercase().contains(&title_q)
+                        })
+                        .cloned()
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                wins.iter()
+                    .find(|w| !app_q.is_empty() && w.app_class.to_lowercase() == app_q)
+                    .cloned()
+            })
+            .or_else(|| {
+                wins.iter()
+                    .find(|w| {
+                        !app_q.is_empty()
+                            && (w.app_class.to_lowercase().contains(&app_q)
+                                || w.title.to_lowercase().contains(&app_q))
+                    })
+                    .cloned()
+            });
+
+        if let Some(ref w) = picked {
+            let _ = omnidesk_platform::activate_desktop_window(w.id);
+        }
+        Ok(picked)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(Some(win))) => {
+            let mon_name = monitors
+                .iter()
+                .find(|m| m.id == win.monitor_id)
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| format!("#{}", win.monitor_id));
+            Json(json!({
+                "ok": true,
+                "window": win,
+                "monitor_id": win.monitor_id,
+                "monitor_name": mon_name,
+            }))
+        }
+        Ok(Ok(None)) => Json(json!({
+            "ok": false,
+            "error": format!("未找到运行中的 {} 窗口", req.app_class),
+        })),
+        Ok(Err(e)) => Json(json!({ "ok": false, "error": e.to_string() })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
 async fn api_plugin_snapshot(
     State(st): State<AppState>,
     Path(monitor_id): Path<MonitorId>,
@@ -892,11 +944,9 @@ async fn api_plugin_file_upload(
     let res = tokio::task::spawn_blocking(move || prac.save_dropped_file(&raw_name, &body)).await;
     match res {
         Ok(Ok(item)) => {
-            if copy_path {
-                *st.clipboard_cache.write() = item.path.clone();
-                let _ = write_os_clipboard(&item.path).await;
-            }
-            (StatusCode::OK, Json(json!({ "ok": true, "file": item })))
+            let copied_path = copy_path && st.clipboard.lock().await
+                .store(&item.path, None, || clipboard_allowed(&st, false)).await.is_ok();
+            (StatusCode::OK, Json(json!({ "ok": true, "file": item, "copied_path": copied_path })))
         }
         Ok(Err(e)) => (
             StatusCode::BAD_REQUEST,
@@ -1066,7 +1116,10 @@ async fn ws_stream_monitor(
         .unwrap_or("")
         .to_string();
     let peer_ip = canonical_ip(peer_addr.ip());
-    ws.on_upgrade(move |socket| handle_monitor_ws(socket, peer_ip, ua, monitor_id, profile, st))
+    let trace_moves = params.get("moveTiming").is_some_and(|v| v == "1");
+    ws.on_upgrade(move |socket| {
+        handle_monitor_ws(socket, peer_ip, ua, monitor_id, profile, trace_moves, st)
+    })
 }
 
 async fn handle_monitor_ws(
@@ -1075,6 +1128,7 @@ async fn handle_monitor_ws(
     ua: String,
     monitor_id: MonitorId,
     initial_profile: NetQualityProfile,
+    trace_moves: bool,
     st: AppState,
 ) {
     let _online_guard = st.security.mark_stream_active(peer_ip, &ua);
@@ -1092,6 +1146,8 @@ async fn handle_monitor_ws(
     let mut last_scan_us: u64 = 0;
     let mut last_tiles: u16 = 0;
     let mut last_telem_push = Instant::now();
+    use crate::move_timing::MoveTiming;
+    let mut pending_move: Option<MoveTiming> = None;
     // Anti-stuck-input state: auto-releases any held mouse buttons or modifier/regular keys on WS disconnect!
     let mut held_buttons_mask: u8 = 0;
     let mut held_keys: HashMap<String, u32> = HashMap::new();
@@ -1143,8 +1199,22 @@ async fn handle_monitor_ws(
                         if in_flight.len() > 16 {
                             in_flight.pop_front();
                         }
+                        let timing = MoveTiming::match_frame(
+                            &mut pending_move, curr.capture_ts_us, curr.capture_duration_us,
+                        ).map(|pair| (pair, Instant::now()));
                         if socket.send(Message::Binary(pkt.payload)).await.is_err() {
                             break;
+                        }
+                        if let Some(((sample, wait), start)) = timing {
+                            let trace = json!({
+                                "event": "move_timing", "id": sample.id, "seq": pkt_seq,
+                                "injectUs": sample.inject_us, "captureWaitUs": wait,
+                                "captureUs": curr.capture_duration_us, "scanUs": pkt.scan_us,
+                                "encodeUs": pkt.encode_us, "sendUs": start.elapsed().as_micros() as u64,
+                            });
+                            if socket.send(Message::Text(trace.to_string())).await.is_err() {
+                                break;
+                            }
                         }
                         prev_sent = Some(curr);
                     }
@@ -1164,6 +1234,8 @@ async fn handle_monitor_ws(
                         }
                         match bin[0] {
                             1 if bin.len() >= 12 => {
+                                pending_move = None;
+                                let trace = if trace_moves { crate::move_timing::request(&bin) } else { None };
                                 let mon = u16::from_le_bytes([bin[2], bin[3]]) as u32;
                                 let x = i32::from_le_bytes([bin[4], bin[5], bin[6], bin[7]]) as f64;
                                 let y = i32::from_le_bytes([bin[8], bin[9], bin[10], bin[11]]) as f64;
@@ -1173,8 +1245,15 @@ async fn handle_monitor_ws(
                                     y,
                                     normalized: false,
                                 };
-                                if st.kernel.run_input_filters(&mut ev) {
-                                    let _ = st.input.inject(&ev, &st.kernel.monitors());
+                                if st.kernel.run_input_filters(&mut ev)
+                                    && st.input.inject(&ev, &st.kernel.monitors()).is_ok()
+                                {
+                                    if let Some((id, start)) = trace {
+                                        pending_move = Some(MoveTiming {
+                                            id, inject_us: start.elapsed().as_micros() as u64,
+                                            injected_us: FrameEnvelope::now_us(), since: Instant::now(),
+                                        });
+                                    }
                                 }
                             }
                             2 if bin.len() >= 3 => {
@@ -1410,7 +1489,7 @@ pub fn build_app_state(
         json!({ "backends": ["xsel", "xclip", "wl-clipboard", "pbcopy", "powershell"] }),
     );
     kernel.register_telemetry_node(clipboard_telemetry.clone());
-    let clipboard_cache = Arc::new(RwLock::new(String::new()));
+    let clipboard = Arc::new(Mutex::new(Clipboard::new(System)));
     let thumb_cache = Arc::new(RwLock::new(HashMap::new()));
     let scheduler = MonitorCaptureScheduler::new(kernel.clone(), platform.capture.clone(), fps);
     scheduler.sync_monitor_workers();
@@ -1445,7 +1524,7 @@ pub fn build_app_state(
         ime_plugin,
         practical,
         clipboard_telemetry,
-        clipboard_cache,
+        clipboard,
         thumb_cache,
         hw_caps,
     })

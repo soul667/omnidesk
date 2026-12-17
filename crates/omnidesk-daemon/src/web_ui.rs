@@ -1,4 +1,5 @@
-pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
+pub const STUDIO_HTML: &str = concat!(
+    r###"<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -55,9 +56,11 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     justify-content: center;
     background: var(--bg);
     padding: 46px 8px 8px;
-    transition: padding 0.2s ease;
+    /* Resize in step with the sliding settings panel. */
+    transition: padding 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
-  body.zen #stage { padding: 4px; }
+  body.zen #stage,
+  body.is-fullscreen #stage { padding: 0; }
   body.panel-open:not(.mobile) #stage { padding-right: 328px; }
 
   #canvas-frame {
@@ -71,6 +74,12 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     border: 1px solid var(--border);
     overflow: hidden;
     background: #000;
+    transition: border-radius 0.18s ease, border-color 0.18s ease;
+  }
+  body.zen #canvas-frame,
+  body.is-fullscreen #canvas-frame {
+    border-radius: 0;
+    border-color: transparent;
   }
 
   canvas#screen {
@@ -84,7 +93,8 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     transform-origin: 0 0;
     will-change: transform;
   }
-  body.zen canvas#screen { max-height: calc(100dvh - 10px); }
+  body.zen canvas#screen,
+  body.is-fullscreen canvas#screen { max-height: 100dvh; max-width: 100vw; }
 
   /* Virtual Trackpad Monochrome Pointer */
   #vcursor {
@@ -130,7 +140,8 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     left: calc(50% - 160px);
     max-width: calc(100vw - 340px);
   }
-  body.zen #topbar {
+  body.zen #topbar,
+  body.is-fullscreen.mobile:not(.fs-bar-open) #topbar {
     opacity: 0;
     pointer-events: none;
     transform: translateX(-50%) translateY(-14px);
@@ -154,7 +165,8 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     z-index: 55;
   }
   #zen-pill:hover { color: var(--fg); border-color: var(--border-hi); }
-  body.zen #zen-pill { display: inline-flex; }
+  body.zen #zen-pill,
+  body.is-fullscreen.mobile:not(.fs-bar-open) #zen-pill { display: inline-flex; }
 
   .sep {
     width: 1px;
@@ -230,15 +242,25 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   .tbtn.icon { width: 25px; padding: 0; }
 
   /* Right-Side Customizable Floating Quick-Action Dock */
-  #quick-dock {
+  #quick-dock, #qd-picker {
+    --qd-width: 66px;
+    --qd-edge: 10px;
+    --qd-inset: 10px;
+    --qd-y: 50dvh;
     position: fixed;
-    right: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 46px;
-    padding: 3px;
-    border-radius: 9px;
-    background: rgba(17, 17, 20, 0.88);
+    top: var(--qd-y);
+    max-height: calc(100dvh - 2 * var(--qd-inset));
+    /* Constrain the preferred center as items are added or the viewport shrinks. */
+    transform: translateY(clamp(calc(var(--qd-inset) - var(--qd-y)), -50%,
+      calc(100dvh - var(--qd-inset) - var(--qd-y) - 100%)));
+  }
+  body.panel-open:not(.mobile) :is(#quick-dock, #qd-picker) { --qd-edge: 330px; }
+  #quick-dock {
+    right: var(--qd-edge);
+    width: var(--qd-width);
+    padding: 4px;
+    border-radius: 12px;
+    background: rgba(17, 17, 20, 0.94);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
     border: 1px solid rgba(255, 255, 255, 0.095);
@@ -250,20 +272,28 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     z-index: 54;
     transition: right 0.2s cubic-bezier(0.16, 1, 0.3, 1), width 0.16s ease, opacity 0.18s ease;
   }
-  body.panel-open:not(.mobile) #quick-dock {
-    right: 330px;
-  }
   #quick-dock.collapsed {
-    width: 24px;
+    width: 44px;
     right: 0;
+    border-color: #689bd6;
+    background: #193657;
     border-right: none;
-    border-radius: 8px 0 0 8px;
-    padding: 3px 2px;
+    border-radius: 12px 0 0 12px;
+    padding: 0;
   }
   body.panel-open:not(.mobile) #quick-dock.collapsed {
     right: 322px;
-    border-radius: 8px;
-    border-right: 1px solid rgba(255, 255, 255, 0.095);
+  }
+  #quick-dock.collapsed #qd-fold {
+    flex-direction: column;
+    gap: 4px;
+    height: 68px;
+    color: white;
+  }
+  #quick-dock.collapsed #qd-fold-ico {
+    transform: rotate(180deg);
+    width: 24px;
+    height: 24px;
   }
   #quick-dock.collapsed #qd-items,
   #quick-dock.collapsed #qd-edit,
@@ -274,37 +304,45 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
   #qd-grip {
     width: 100%;
-    height: 11px;
+    height: 16px;
+    flex: none;
+    touch-action: none;
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: ns-resize;
-    color: rgba(255, 255, 255, 0.24);
+    color: var(--fg-2);
   }
   #qd-grip::before {
     content: "";
-    width: 16px;
-    height: 2px;
+    width: 24px;
+    height: 3px;
     border-radius: 2px;
     background: currentColor;
   }
-  #qd-grip:hover { color: rgba(255, 255, 255, 0.55); }
+  #qd-grip:hover { color: var(--fg); }
 
   #qd-items {
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 2px;
     width: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
   }
 
   .qbtn {
     position: relative;
     width: 100%;
-    height: 36px;
+    flex: none;
+    height: 48px;
     border: none;
     border-radius: 6px;
     background: transparent;
-    color: #94949c;
+    color: #d4d4dc;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -313,6 +351,11 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     cursor: pointer;
     font-family: inherit;
     transition: background 0.14s, color 0.14s;
+  }
+  .qbtn svg { width: 20px; height: 20px; }
+  :is(#quick-dock, #qd-picker) button:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: -2px;
   }
   .qbtn:hover {
     color: var(--fg);
@@ -334,28 +377,37 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     background: #fafafa;
   }
   .qbtn-lbl {
-    font-size: 9.5px;
-    font-weight: 550;
-    line-height: 1;
-    letter-spacing: -0.01em;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 16px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
   .qd-sep {
-    width: 24px;
+    flex: none;
+    width: 76%;
     height: 1px;
     margin: 2px 0;
     background: rgba(255, 255, 255, 0.08);
   }
   .qmini {
     width: 100%;
-    height: 22px;
+    height: 34px;
+    flex: none;
     border: none;
-    border-radius: 5px;
+    border-radius: 7px;
     background: transparent;
-    color: var(--muted);
+    color: #d4d4dc;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 2px;
     cursor: pointer;
     transition: background 0.14s, color 0.14s;
   }
@@ -364,13 +416,21 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     background: rgba(255, 255, 255, 0.08);
   }
 
+  #qd-edit {
+    color: #dbeafe;
+    border: 1px solid #405e84;
+    background: #20344f;
+  }
+  #qd-edit:hover, #qd-edit.active { color: white; background: #315885; }
+  .qmini svg { width: 18px; height: 18px; }
+
   /* Quick-Dock Item Customizer Popover */
   #qd-picker {
-    position: fixed;
-    right: 64px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 224px;
+    right: calc(var(--qd-edge) + var(--qd-width) + 8px);
+    width: min(304px, 100vw - var(--qd-width) - 26px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     padding: 10px;
     border-radius: 10px;
     background: var(--surface-solid);
@@ -380,24 +440,24 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     flex-direction: column;
     gap: 8px;
     z-index: 56;
+    font-size: 15px;
   }
   #qd-picker.open { display: flex; }
-  body.panel-open:not(.mobile) #qd-picker {
-    right: 384px;
-  }
+  #qd-picker > * { flex: none; }
+  #qd-picker .sub { font-size: 13px; color: #b4b4bf; }
   .qd-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
   }
   .qd-opt {
-    height: 28px;
+    min-height: 36px;
     padding: 0 8px;
     border-radius: 6px;
     border: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.03);
-    color: var(--fg-2);
-    font-size: 11px;
+    color: #d4d4dc;
+    font-size: 14px;
     font-weight: 500;
     display: flex;
     align-items: center;
@@ -407,9 +467,9 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     transition: background 0.12s, color 0.12s, border-color 0.12s;
   }
   .qd-opt:hover { color: var(--fg); border-color: var(--border-hi); }
-  .qd-opt.pinned {
-    background: rgba(255, 255, 255, 0.13);
-    border-color: rgba(255, 255, 255, 0.28);
+  .qd-opt.pinned, .qd-app-opt.pinned {
+    background: #20344f;
+    border-color: #405e84;
     color: #ffffff;
     font-weight: 600;
   }
@@ -458,21 +518,161 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
   #key-strip {
     position: fixed;
-    bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(52px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
-    padding: 4px 6px;
-    border-radius: 999px;
-    background: var(--surface);
+    width: min(460px, calc(100vw - 12px));
+    padding: 6px;
+    border-radius: 12px;
+    background: rgba(17, 17, 20, 0.94);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
     border: 1px solid var(--border-hi);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58);
     display: none;
-    align-items: center;
-    gap: 4px;
-    z-index: 49;
-    max-width: calc(100vw - 12px);
-    overflow-x: auto;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 62;
   }
   #key-strip.open { display: flex; }
+  .kstrip-keys {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .kstrip-keys::-webkit-scrollbar { display: none; }
+  .kstrip-ime-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #mobile-ime {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-hi);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--fg);
+    font-size: 14px;
+    outline: none;
+  }
+  #mobile-ime:focus {
+    border-color: rgba(255, 255, 255, 0.45);
+    background: rgba(255, 255, 255, 0.09);
+  }
+  #btn-ime-send {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-hi);
+    background: var(--inv-bg);
+    color: var(--inv-fg);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  /* Windows-App-style Floating Virtual Mouse Joystick Pod */
+  #vmouse-pod {
+    position: fixed;
+    right: 12px;
+    bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+    width: 138px;
+    padding: 8px;
+    border-radius: 14px;
+    background: rgba(17, 17, 20, 0.86);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    z-index: 47;
+    touch-action: none;
+    user-select: none;
+  }
+  #vmouse-pod.open { display: flex; }
+  .vm-head {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    cursor: move;
+  }
+  .vm-grip {
+    flex: 1;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: var(--fg-2);
+  }
+  .vm-grip::before {
+    content: "";
+    width: 18px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.28);
+  }
+  #vm-stick {
+    position: relative;
+    width: 92px;
+    height: 92px;
+    border-radius: 50%;
+    background: radial-gradient(circle at center, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.02) 70%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+  }
+  #vm-stick::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.18);
+    pointer-events: none;
+  }
+  #vm-puck {
+    position: absolute;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: rgba(244, 244, 246, 0.92);
+    border: 2px solid rgba(0, 0, 0, 0.45);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    transform: translate3d(0, 0, 0);
+  }
+  .vm-btns {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+  .vm-btn {
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--fg);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 0;
+  }
+  .vm-btn:active { background: var(--inv-bg); color: var(--inv-fg); }
+  .vm-btn.active { background: var(--inv-bg); color: var(--inv-fg); font-weight: 600; }
   .kchip {
     padding: 4px 9px;
     border-radius: 999px;
@@ -781,16 +981,6 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     transform: translateX(-50%) translateY(0);
   }
 
-  #mobile-ime {
-    position: fixed;
-    opacity: 0;
-    pointer-events: none;
-    left: -9999px;
-    top: 0;
-    width: 1px;
-    height: 1px;
-  }
-
   @media (max-width: 1080px) {
     .m-full { display: none; }
     .m-short { display: inline; }
@@ -799,7 +989,16 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   @media (max-width: 900px) {
     .desktop-only { display: none !important; }
     #stage { padding: 48px 4px 56px; }
+    body.is-fullscreen #stage { padding: 0; }
     canvas#screen { max-height: calc(100dvh - 108px); }
+    body.is-fullscreen canvas#screen { max-height: 100dvh; max-width: 100vw; }
+    body.is-fullscreen #touch-bar {
+      background: rgba(17, 17, 20, 0.72);
+      border-color: rgba(255, 255, 255, 0.08);
+    }
+    body.is-fullscreen #quick-dock:not(.collapsed):not(:active) {
+      opacity: 0.9;
+    }
     #topbar,
     body.panel-open #topbar {
       left: 50%;
@@ -829,13 +1028,10 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       z-index: 48;
       overflow-x: auto;
     }
-    #quick-dock {
-      right: 6px;
-      width: 42px;
-    }
-    #qd-picker {
-      right: 54px;
-      width: 212px;
+    #quick-dock, #qd-picker {
+      --qd-width: 62px;
+      --qd-edge: 6px;
+      --qd-inset: calc(48px + env(safe-area-inset-bottom, 0px));
     }
     body.zen #touch-bar { display: none; }
     aside#panel {
@@ -860,261 +1056,396 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     }
   }
   /* Cross-Monitor Drag-and-Drop Window Manager Modal */
+  #win-modal {
+    --wm-rail: clamp(216px, 22vw, 258px);
+    --wm-line: #30343e;
+    --wm-faint: #a6afc0;
+    --wm-accent: #9bb9ff;
+    --wm-rail-bg: #171a21;
+    --wm-main: #1d2028;
+    color-scheme: dark;
+    padding: clamp(12px, 3vmin, 32px);
+    background: rgba(5, 8, 15, .72);
+  }
+  #win-modal [hidden] { display: none !important; }
+  #win-modal button {
+    border: 0;
+    font: inherit;
+    text-align: inherit;
+    color: inherit;
+    background: none;
+    cursor: pointer;
+    border-radius: 10px;
+    min-width: 0;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  #win-modal button:disabled { cursor: progress; opacity: .64; }
+  #win-modal button:focus-visible { outline: 2px solid var(--wm-accent); outline-offset: -2px; }
+  #win-modal svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
   #win-modal .wm-box {
-    width: min(960px, 94vw);
-    max-height: min(84dvh, 720px);
-    background: rgba(14, 14, 17, 0.94);
-    backdrop-filter: blur(22px);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 14px;
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 11px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
-    overflow: hidden;
-  }
-  .wm-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .wm-title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .wm-title {
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--fg);
-  }
-  .wm-hint {
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .wm-actions {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
-  }
-  .wm-cage-btn {
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--fg-2);
-    font-size: 11.5px;
-    font-weight: 500;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    transition: all 0.14s;
-  }
-  .wm-cage-btn .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: #52525b;
-  }
-  .wm-cage-btn.on {
-    border-color: rgba(74, 222, 128, 0.55);
-    background: rgba(34, 197, 94, 0.16);
-    color: #dcfce7;
-  }
-  .wm-cage-btn.on .dot {
-    background: #4ade80;
-    box-shadow: 0 0 8px rgba(74, 222, 128, 0.8);
-  }
-  .wm-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: var(--wm-rail) minmax(0, 1fr);
+    grid-template-rows: 80px minmax(0, 1fr) 60px;
+    position: relative;
+    width: min(1056px, 100%);
+    height: min(780px, 92dvh, 100%);
+    color: #f3f5fa;
+    background: var(--wm-main);
+    border: 1px solid #414651;
+    border-radius: 20px;
+    font-size: 15px;
+    line-height: 1.4;
+    box-shadow: 0 28px 90px #0009;
+    overflow: hidden;
+    min-width: 0;
+  }
+  #win-modal .wm-box:has(#wm-actions:not([hidden])) #wm-grid { overflow: hidden; }
+  .wm-head, .wm-foot { grid-column: 1 / -1; display: grid; align-items: center; }
+  .wm-head {
+    grid-template-columns: var(--wm-rail) minmax(0, 1fr) 48px 48px;
+    border-bottom: 1px solid var(--wm-line);
+    padding-right: 14px;
+  }
+  #wm-title {
+    font-size: 21px;
+    font-weight: 650;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding-left: 24px;
+  }
+  #win-modal #wm-title svg { width: 27px; height: 27px; color: var(--wm-accent); }
+  .wm-search {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 18px 0 22px;
+    height: 46px;
+    padding: 0 14px;
+    background: #12151b;
+    color: var(--wm-faint);
+    border: 1px solid #373c48;
+    border-radius: 12px;
+  }
+  .wm-search:focus-within { border-color: #7899db; color: var(--wm-accent); }
+  #wm-filter {
+    min-width: 0;
+    flex: 1;
+    background: none;
+    color: #f8faff;
+    border: 0;
+    outline: none;
+    user-select: text;
+    font: inherit;
+    font-size: 16px;
+    height: 100%;
+  }
+  #wm-filter::placeholder { color: #99a3b6; }
+  #wm-count { font-size: 14px; color: var(--wm-faint); white-space: nowrap; }
+  #win-modal .wm-icon-btn {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    color: #bdc6d5;
+    flex: none;
+  }
+  #win-modal .wm-icon-btn:hover, #win-modal button.wm-view:hover, #wm-actions button:hover,
+  #win-modal #btn-wm-cage:hover { color: white; background: #ffffff10; }
+  #wm-screens, #wm-grid, #wm-actions {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-color: #525865 transparent;
+  }
+  #wm-screens {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 18px 12px;
+    background: var(--wm-rail-bg);
+    border-right: 1px solid var(--wm-line);
+  }
+  #win-modal .wm-screen {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    flex: none;
+    min-height: 72px;
+    color: #e5e9f3;
+    border: 1px solid transparent;
+  }
+  #win-modal .wm-screen:first-child { min-height: 52px; padding-left: 16px; gap: 19px; }
+  #win-modal .wm-screen:hover { background: #ffffff09; }
+  #win-modal .wm-screen[aria-pressed="true"] { color: #ccddff; background: #283753; }
+  .wm-screen-info { flex: 1; min-width: 0; }
+  .wm-screen-info b, .wm-screen-info small, .wm-sub, .wm-mon-label, .wm-action-label, #wm-status {
+    display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .wm-screen-info b { font-size: 16px; font-weight: 600; }
+  .wm-screen-info small { margin-top: 3px; color: var(--wm-faint); font-size: 13px; }
+  .wm-screen.current small { color: #82debd; }
+  .wm-screen-count { font-size: 14px; color: #bac5d9; font-variant-numeric: tabular-nums; }
+  .wm-screen-heading { margin: 19px 12px 2px; font-size: 14px; color: var(--wm-faint); }
+  .wm-monitor {
+    flex: none;
+    position: relative;
+    width: 36px;
+    height: 24px;
+    margin-bottom: 4px;
+    border: 2px solid #a7b0c2;
+    border-radius: 5px;
+    background: radial-gradient(ellipse at 83% 108%, var(--screen-color) 0 44%, transparent 46%),
+      radial-gradient(ellipse at 0 104%, #fff3 0 54%, transparent 56%),
+      linear-gradient(130deg, var(--screen-color), #263454 92%);
+  }
+  .wm-monitor::after {
+    content: ''; position: absolute; width: 16px; height: 2px; bottom: -6px;
+    left: 50%; transform: translateX(-50%); border-radius: 5px; background: #a7b0c2;
+  }
+  #wm-grid {
+    padding: 8px 16px 20px 20px;
+    scrollbar-gutter: stable;
+    scroll-padding-top: 56px;
+    scroll-padding-bottom: 8px;
+  }
+  .wm-group:not([hidden]) ~ .wm-group { margin-top: 12px; }
+  .wm-group-head {
+    position: sticky;
+    top: -8px;
+    z-index: 1;
+    background: var(--wm-main);
+    display: flex;
+    align-items: center;
     gap: 10px;
-    overflow-y: auto;
-    padding-right: 2px;
-    flex: 1;
-    min-height: 220px;
+    min-height: 50px;
+    padding-left: 10px;
+    border-bottom: 1px solid var(--wm-line);
+    margin-bottom: 4px;
   }
-  .wm-mon {
-    background: rgba(24, 24, 27, 0.78);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 11px;
-    padding: 9px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    min-height: 155px;
-    transition: border-color 0.14s, background-color 0.14s, box-shadow 0.14s;
+  .wm-group-head::before, .wm-action-dot {
+    content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--screen-color); flex: none;
   }
-  .wm-mon.current {
-    border-color: rgba(122, 179, 255, 0.5);
-    background: rgba(24, 30, 42, 0.72);
+  .wm-mon-label { font-size: 15px; font-weight: 650; color: #d6dcea; }
+  #win-modal .wm-view {
+    display: flex; align-items: center; gap: 5px; margin-left: auto;
+    font-size: 14px; color: var(--wm-faint); padding: 0 10px; flex: none;
   }
-  .wm-mon.drag-over {
-    border-color: #60a5fa;
-    background: rgba(59, 130, 246, 0.16);
-    box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.45);
-  }
-  .wm-mon-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding-bottom: 5px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  }
-  .wm-mon-name {
-    font-size: 12px;
-    font-weight: 600;
-    color: #fafafa;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-  }
-  .wm-mon-name:hover { text-decoration: underline; }
-  .wm-badge {
-    font-size: 10px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: rgba(96, 165, 250, 0.22);
-    border: 1px solid rgba(96, 165, 250, 0.45);
-    color: #dbeafe;
-    font-weight: 500;
-  }
-  .wm-mon-meta {
-    font-size: 10.5px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .wm-list {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    flex: 1;
-  }
-  .wm-empty {
+  #win-modal .wm-view svg, #win-modal .wm-primary svg { width: 17px; height: 17px; }
+  .wm-win { display: flex; align-items: center; border-radius: 12px; padding-right: 6px; }
+  .wm-win.chosen { background: #2a3955; }
+  #win-modal .wm-open {
     flex: 1;
     display: flex;
     align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    color: rgba(161, 161, 170, 0.55);
-    border: 1px dashed rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    min-height: 62px;
+    gap: 14px;
+    min-height: 70px;
+    padding: 10px 8px 10px 14px;
   }
-  .wm-win {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 6px 8px;
-    border-radius: 8px;
-    background: rgba(39, 39, 42, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    cursor: grab;
-    transition: background 0.12s, border-color 0.12s, opacity 0.12s;
-    user-select: none;
+  .wm-app-icon {
+    display: grid; place-items: center; width: 40px; height: 40px;
+    border-radius: 12px; flex: none; font-weight: 650; font-size: 18px;
+    color: var(--app-color); background: var(--app-bg); border: 1px solid #ffffff0e;
   }
-  .wm-win:hover {
-    background: rgba(54, 54, 60, 0.88);
-    border-color: rgba(255, 255, 255, 0.2);
-  }
-  .wm-win.active {
-    border-color: rgba(147, 197, 253, 0.45);
-    background: rgba(37, 52, 74, 0.55);
-  }
-  .wm-win.dragging {
-    opacity: 0.42;
-    cursor: grabbing;
-  }
-  .wm-win-left {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-    flex: 1;
-  }
-  .wm-app-dot {
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.09);
-    color: #e4e4e7;
-    font-size: 10.5px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    text-transform: uppercase;
-  }
-  .wm-win-info {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    gap: 1px;
-  }
+  #win-modal .wm-app-icon svg { width: 24px; height: 24px; }
+  .wm-window-text { flex: 1; min-width: 0; }
   .wm-win-title {
-    font-size: 11.5px;
-    color: #f4f4f5;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow-wrap: anywhere; overflow: hidden; font-size: 17px; line-height: 1.35;
+    font-weight: 550; color: #f6f8fe;
   }
-  .wm-win-sub {
-    font-size: 10px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .wm-sub { color: #afb9ca; font-size: 14px; margin-top: 3px; }
+  .wm-sub em { font-style: normal; color: #86e1bf; }
+  .wm-primary {
+    display: inline-flex; gap: 7px; align-items: center; justify-content: center;
+    background: #aac6ff; color: #101e39; font-weight: 650;
+    min-height: 44px; border-radius: 10px; padding: 0 15px; flex: none;
+    visibility: hidden;
   }
-  .wm-win-ops {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
+  .chosen .wm-primary { visibility: visible; }
+  .wm-open:hover .wm-primary { background: #c2d7ff; }
+  #win-modal .wm-more svg { width: 23px; height: 23px; }
+  .wm-win.arrived { box-shadow: inset 4px 0 #71e1b4; background: #21433f; }
+  .wm-win[aria-busy="true"] { background: #334464; }
+  .wm-win.dragging { opacity: .4; }
+  #win-modal.moving .wm-screen[data-mon-id]:not(.origin) {
+    background: #223552; border: 1px dashed #86b6ff; color: white;
   }
-  .wm-op {
-    height: 22px;
-    padding: 0 6px;
+  #win-modal.moving .wm-screen.origin { opacity: .55; }
+  #win-modal.moving .wm-screen:not(.origin) small { font-size: 0; }
+  #win-modal.moving .wm-screen:not(.origin) small::after { content: '拖到此处'; font-size: 14px; }
+  #win-modal.moving .wm-screen.drag-over small::after { content: '松开以移动'; }
+  #win-modal.moving .wm-screen.drag-over:not(.origin), #win-modal .wm-group.drag-over {
+    outline: 2px solid #8bf2ce; outline-offset: -2px; background: #17483e; border-radius: 12px;
+  }
+  .wm-screen.drag-over small { color: #9effdc; font-weight: 600; }
+  #win-modal.moving .wm-primary { visibility: hidden; }
+  .wm-empty {
+    display: grid; justify-items: center; align-content: center; gap: 10px; color: var(--wm-faint);
+    text-align: center; padding: 24px 10px; min-height: 160px;
+  }
+  .wm-group:has(.wm-empty:not([hidden])) { height: 100%; }
+  .wm-group .wm-empty { height: calc(100% - 56px); }
+  #wm-no-results { height: 85%; }
+  .wm-empty strong { font-size: 18px; color: #dde4f1; }
+  #win-modal .wm-empty button { padding: 0 16px; background: #344566; color: #e3edff; }
+  #win-modal .wm-empty svg { width: 34px; height: 34px; }
+  #wm-actions {
+    position: absolute; right: 22px; width: min(318px, calc(100% - 24px));
+    max-height: calc(100% - 24px); padding: 8px;
+    border: 1px solid #505767; background: #272b35; border-radius: 16px;
+    box-shadow: 0 18px 48px #0008, 0 3px 10px #0005; z-index: 2;
+  }
+  .wm-details { padding: 9px 12px 13px; overflow-wrap: anywhere; max-height: 26dvh; overflow: auto; }
+  .wm-action-head { display: grid; grid-template-columns: minmax(0,1fr) 44px; align-items: start; }
+  #wm-actions .wm-icon-btn { padding: 0; }
+  .wm-details small { display: block; color: #bec8d9; margin-top: 5px; font-size: 14px; }
+  .wm-targets { border-block: 1px solid #424754; padding: 6px 0; margin-bottom: 4px; }
+  .wm-targets > span { display: block; padding: 4px 12px; color: #b3bed0; font-size: 14px; }
+  #wm-actions button { padding: 0 12px; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; }
+  #wm-actions button[data-act="close"] { color: #ffabb3; }
+  #wm-actions .wm-action-dot { margin: 0 5px; }
+  #wm-actions .wm-action-label { flex: 1; white-space: normal; overflow-wrap: anywhere; }
+  .wm-foot { grid-template-columns: var(--wm-rail) minmax(0, 1fr); border-top: 1px solid var(--wm-line); }
+  #win-modal #btn-wm-cage { padding: 0 10px; margin: 0 12px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+  .wm-switch { background: #505767; width: 35px; border-radius: 20px; padding: 3px; flex: none; }
+  .wm-switch::before { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; }
+  #btn-wm-cage.on .wm-switch { background: #4381ea; }
+  #btn-wm-cage.on .wm-switch::before { margin-left: auto; }
+  .wm-feedback-line { display: flex; gap: 12px; align-items: center; color: var(--wm-faint); padding: 0 24px; font-size: 14px; min-width: 0; }
+  .wm-shortcuts { flex: none; margin-left: auto; }
+  .wm-shortcuts kbd { font: inherit; padding: 1px 6px; margin-right: 3px; background: #2b303b; border: 1px solid #454d5d; border-radius: 5px; }
+  #wm-status[data-kind]:not([data-kind=""]) { font-size: 15px; color: #b5cdff; }
+  #wm-status[data-kind]:not([data-kind=""]) + .wm-shortcuts { display: none; }
+  #wm-status[data-kind="success"]:not(:empty) { color: #87ebc3; }
+  #wm-status[data-kind="error"]:not(:empty) { color: #ffabb3; }
+  #wm-selection { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  @media (min-width: 901px) and (max-height: 680px) {
+    #win-modal .wm-box { grid-template-rows: 72px minmax(0, 1fr) 56px; }
+    #win-modal .wm-open { min-height: 66px; padding-block: 8px; }
+    .wm-group:not([hidden]) ~ .wm-group { margin-top: 6px; }
+  }
+  @media (min-width: 1200px) and (min-height: 760px) {
+    #win-modal .wm-open { min-height: 78px; }
+    .wm-win-title { font-size: 18px; }
+  }
+  @media (max-width: 900px), (max-height: 560px) {
+    #win-modal { --wm-rail: 194px; padding: 8px; }
+    #win-modal .wm-box { height: 100%; grid-template-rows: 62px minmax(0, 1fr) 50px; }
+    #wm-screens { padding: 10px 6px; }
+    #win-modal .wm-screen { padding: 8px; gap: 8px; }
+    #wm-grid { padding: 0 6px 10px 10px; }
+    .wm-group-head { top: 0; }
+    .wm-shortcuts { display: none; }
+    #win-modal .wm-open { padding-inline: 8px; gap: 10px; }
+    .wm-primary { padding: 0 10px; }
+    .wm-feedback-line { padding: 0 14px; }
+  }
+  @media (max-width: 700px) {
+    #win-modal .wm-box { grid-template-columns: minmax(0,1fr); grid-template-rows: 62px 62px minmax(0,1fr) 50px; border-radius: 14px; }
+    .wm-head { grid-template-columns: minmax(0,1fr) 44px 44px; padding-right: 4px; }
+    #wm-title, .wm-screen-heading, #wm-count, .wm-monitor, .wm-screen-info small, #win-modal .wm-primary svg { display: none; }
+    .wm-search { margin: 0 4px 0 8px; padding: 0 8px; gap: 8px; }
+    #wm-screens { flex-direction: row; padding: 7px; overflow-x: auto; touch-action: pan-x; border: 0; }
+    #win-modal #wm-screens .wm-screen { min-height: 44px; max-width: 180px; gap: 5px; padding: 6px 8px; }
+    .wm-screen-info b { font-size: 15px; }
+    .wm-screen.current::before { content: ''; background: #82debd; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    #wm-grid { padding: 0 6px 10px; scrollbar-gutter: auto; }
+    #win-modal .wm-screen:first-child svg, .wm-screen:first-child .wm-screen-info b span { display: none; }
+    .wm-win { padding-right: 0; }
+    .wm-app-icon { width: 34px; height: 34px; }
+    .wm-win-title { font-size: 16px; }
+    .wm-primary { font-size: 14px; padding: 0 8px; }
+    .wm-primary span span { display: none; }
+    #wm-actions { right: 12px; }
+    .wm-foot { grid-template-columns: auto minmax(0,1fr); }
+    #win-modal #btn-wm-cage { margin: 0 4px; padding: 0 6px; gap: 6px; }
+    #btn-wm-cage span span { display: none; }
+    .wm-feedback-line { padding: 0 8px; }
+    #wm-status { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  }
+  #toast.wm-feedback {
+    width: max-content;
+    max-width: 94vw;
+    padding: 9px 16px;
+    border-radius: 10px;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+  body:has(#win-modal.open) #toast.wm-feedback { opacity: 0; }
+
+  /* Pinned Apps on Right Quick Dock & Auto Clipboard Sync Pill */
+  .qbtn.app-pin {
+    position: relative;
+  }
+  .qbtn.app-pin .app-badge {
+    width: 23px;
+    height: 23px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.05);
-    color: var(--fg-2);
-    font-size: 10.5px;
-    cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+    color: #fff;
+    letter-spacing: 0;
   }
-  .wm-op:hover {
-    background: rgba(255, 255, 255, 0.14);
+  .qd-apps-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .qd-apps-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .qd-app-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 8px;
+    min-height: 36px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+    color: #d4d4dc;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .qd-app-opt:hover {
+    background: rgba(255, 255, 255, 0.09);
     color: #fff;
   }
-  .wm-op.pull {
-    border-color: rgba(96, 165, 250, 0.35);
-    color: #bfdbfe;
-  }
-  .wm-op.danger:hover {
-    background: rgba(239, 68, 68, 0.25);
-    border-color: rgba(248, 113, 113, 0.5);
-    color: #fecaca;
-  }
-  @media (max-width: 720px) {
-    .wm-grid { grid-template-columns: 1fr; }
+  .qd-app-opt > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qd-app-opt .sub-mon {
+    font-size: 12px;
+    color: #b4b4bf;
+    margin-left: auto;
+    margin-right: 4px;
   }
 </style>
 </head>
 <body>
-<input id="mobile-ime" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" />
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 
 <!-- Unfamiliar IP Login Modal -->
 <div class="modal-mask" id="auth-gate">
@@ -1143,34 +1474,57 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
 <!-- Cross-Monitor Window Drag Manager Modal -->
 <div class="modal-mask" id="win-modal">
-  <div class="wm-box" onclick="event.stopPropagation()">
+  <div class="wm-box" role="dialog" aria-modal="true" aria-labelledby="wm-title" tabindex="-1" onclick="event.stopPropagation()">
     <div class="wm-head">
-      <div class="wm-title-wrap">
-        <span class="wm-title">跨屏窗口管理</span>
-        <span class="wm-hint">拖拽窗口卡片到任意屏幕 · Alt+W</span>
-      </div>
-      <div class="wm-actions">
-        <button class="wm-cage-btn" id="btn-wm-cage" title="开启后，远端新弹出的窗口/对话框将自动拉到你当前查看的屏幕">
-          <span class="dot"></span>
-          <span id="wm-cage-label">弹窗锁定当前屏：关</span>
-        </button>
-        <input class="inp" id="wm-filter" type="text" placeholder="筛选窗口..." style="width:130px;height:28px;padding:0 8px;font-size:11.5px;" />
-        <button class="btn" id="btn-wm-refresh">刷新</button>
-        <button class="btn" id="btn-wm-close">关闭</button>
+      <h2 id="wm-title">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="15" height="11" rx="2"/><path d="M7 18v1a1 1 0 0 0 1 1h12a2 2 0 0 0 2-2V10a1 1 0 0 0-1-1h-1"/></svg>
+        窗口管理
+      </h2>
+      <label class="wm-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+        <input id="wm-filter" type="search" placeholder="搜索窗口标题或应用" aria-label="搜索窗口标题或应用" autocomplete="off" />
+        <span id="wm-count" aria-live="polite"></span>
+      </label>
+      <button class="wm-icon-btn" id="btn-wm-refresh" aria-label="刷新窗口列表" title="刷新窗口列表">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.2 8.2 0 1 0-.7 6M20 4v6h-6"/></svg>
+      </button>
+      <button class="wm-icon-btn" id="btn-wm-close" aria-label="关闭窗口管理" title="关闭 (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </div>
+    <nav id="wm-screens" aria-label="按屏幕筛选，或将窗口拖到目标屏幕"></nav>
+    <div id="wm-grid" aria-label="窗口列表" role="region"></div>
+    <span id="wm-selection" aria-live="polite"></span>
+    <div class="wm-foot">
+      <button id="btn-wm-cage" title="开启后，远端新弹窗会自动移至当前查看的屏幕" aria-pressed="false">
+        <span>弹窗跟随<span>当前屏</span></span><span class="wm-switch" aria-hidden="true"></span>
+      </button>
+      <div class="wm-feedback-line">
+        <div id="wm-status" role="status" aria-atomic="true"></div>
+        <span class="wm-shortcuts"><kbd>↑</kbd><kbd>↓</kbd> 选择　<kbd>Enter</kbd> 聚焦</span>
       </div>
     </div>
-    <div class="wm-grid" id="wm-grid"></div>
+    <div id="wm-actions" role="group" aria-label="窗口操作" hidden></div>
   </div>
 </div>
 
+
 <!-- Minimal Clipboard Modal -->
-<div class="modal-mask" id="clip-modal">
+<div class="modal-mask" id="clip-modal" role="dialog" aria-modal="true" aria-label="共享剪贴板">
   <div class="modal-box" onclick="event.stopPropagation()">
     <div class="row">
-      <b style="font-size:13px;">剪贴板</b>
-      <button class="btn" id="btn-clip-pull">读取远端</button>
+      <b style="font-size:13px;">共享剪贴板</b>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button class="wm-cage-btn" id="btn-clip-autosync" style="height:24px;font-size:11px;padding:0 8px;">
+          <span class="dot"></span>
+          <span id="clip-autosync-label">自动同步：待确认</span>
+        </button>
+        <button class="btn" id="btn-clip-pull">读取远端</button>
+        <button class="btn" id="btn-clip-close" aria-label="关闭剪贴板">×</button>
+      </div>
     </div>
-    <textarea class="inp" id="clip-textarea" rows="4" style="resize:none;line-height:1.45;" placeholder="输入或粘贴文本..."></textarea>
+    <span class="sub" role="status" id="clip-status"></span>
+    <textarea class="inp" id="clip-textarea" aria-label="手动传输文本" rows="4" style="resize:none;line-height:1.45;" placeholder="粘贴文本并写入远端，或读取远端后复制。打开时暂停自动同步。"></textarea>
     <div style="display:flex;gap:6px;">
       <button class="btn" id="btn-clip-copy" style="flex:1;">复制</button>
       <button class="btn" id="btn-clip-type" style="flex:1;">直接输入</button>
@@ -1192,7 +1546,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 </button>
 
 <!-- Drag-and-Drop File Transfer Overlay -->
-<div id="drop-mask">松开鼠标上传文件至远端 下载/OmniDesk（自动复制远端路径）</div>
+<div id="drop-mask">松开鼠标上传文件至远端 下载/OmniDesk</div>
 <input id="file-picker" type="file" multiple style="display:none;" />
 
 <!-- Single Clean Monochrome Top Bar (Monitor Switcher + FPS + View Controls) -->
@@ -1200,6 +1554,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   <div id="hud-monitors"></div>
   <span class="sep"></span>
   <span class="stat-text" id="st-stat" title="实时帧率">0 fps</span>
+  <button class="tbtn" id="clip-help" style="display:none" aria-haspopup="dialog">剪贴板</button>
   <span class="sep"></span>
   <button class="tbtn icon" id="btn-win-mgr" title="跨屏窗口管理 (Alt+W)">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
@@ -1220,21 +1575,28 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   <div id="qd-grip" title="上下拖动调整悬浮栏位置"></div>
   <div id="qd-items"></div>
   <div class="qd-sep"></div>
-  <button class="qmini" id="qd-edit" title="自选添加/移除右侧常用悬浮按钮">
+  <button class="qmini" id="qd-edit" title="添加或移除快捷操作、固定应用" aria-label="添加或移除快捷操作、固定应用" aria-expanded="false" aria-controls="qd-picker">
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    <span>添加</span>
   </button>
-  <button class="qmini" id="qd-fold" title="贴边收起/展开悬浮栏">
+  <button class="qmini" id="qd-fold" title="收起快捷悬浮栏" aria-controls="qd-items" aria-expanded="true">
     <svg id="qd-fold-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+    <span>收起</span>
   </button>
 </aside>
 
 <!-- Selector Popover to Choose What Appears in the Right Floating Dock -->
-<div id="qd-picker">
+<div id="qd-picker" role="group" aria-label="自定义快捷栏">
   <div class="row">
-    <b style="font-size:12px;">右侧悬浮快捷项</b>
-    <span class="sub">点击增删</span>
+    <b>自定义快捷栏</b>
+    <span class="sub">点击添加或移除</span>
   </div>
   <div class="qd-grid" id="qd-grid"></div>
+  <div class="qd-apps-head">
+    <b>固定常用应用</b>
+    <span class="sub">点图标自动切屏</span>
+  </div>
+  <div class="qd-apps-list" id="qd-apps-list"></div>
 </div>
 
 <!-- Remote Monitor Stage -->
@@ -1244,16 +1606,39 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   </div>
 </main>
 
-<!-- Special Key Strip for Mobile Soft Keyboard -->
+<!-- Floating Virtual Mouse Joystick Pod (Windows App style) -->
+<div id="vmouse-pod" aria-label="虚拟鼠标摇杆">
+  <div class="vm-head" id="vm-drag-head">
+    <div class="vm-grip">鼠标摇杆</div>
+    <button class="vm-btn" id="vm-drag-lock" style="width:38px;height:20px;font-size:10px;" title="按住左键拖拽">拖锁</button>
+  </div>
+  <div id="vm-stick">
+    <div id="vm-puck"></div>
+  </div>
+  <div class="vm-btns">
+    <button class="vm-btn" id="vm-lclick">左键</button>
+    <button class="vm-btn" id="vm-rclick">右键</button>
+    <button class="vm-btn" id="vm-sup">滚 ↑</button>
+    <button class="vm-btn" id="vm-sdown">滚 ↓</button>
+  </div>
+</div>
+
+<!-- Special Key Strip & Visible Mobile IME Input Bar -->
 <div id="key-strip">
-  <button class="kchip" data-key="Escape">Esc</button>
-  <button class="kchip" data-key="Tab">Tab</button>
-  <button class="kchip" data-key="Enter">Enter</button>
-  <button class="kchip" data-key="Backspace">⌫</button>
-  <button class="kchip" data-key="ArrowUp">↑</button>
-  <button class="kchip" data-key="ArrowDown">↓</button>
-  <button class="kchip" data-key="ArrowLeft">←</button>
-  <button class="kchip" data-key="ArrowRight">→</button>
+  <div class="kstrip-keys">
+    <button class="kchip" data-key="Escape">Esc</button>
+    <button class="kchip" data-key="Tab">Tab</button>
+    <button class="kchip" data-key="Enter">Enter</button>
+    <button class="kchip" data-key="Backspace">⌫</button>
+    <button class="kchip" data-key="ArrowUp">↑</button>
+    <button class="kchip" data-key="ArrowDown">↓</button>
+    <button class="kchip" data-key="ArrowLeft">←</button>
+    <button class="kchip" data-key="ArrowRight">→</button>
+  </div>
+  <div class="kstrip-ime-row">
+    <input id="mobile-ime" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="输入文字（支持中英文/语音，回车发送）" />
+    <button id="btn-ime-send" type="button">发送</button>
+  </div>
 </div>
 
 <!-- Mobile-Only Touch Control Bar -->
@@ -1369,6 +1754,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
         <button class="btn" id="btn-snap-png">原画无损截屏</button>
         <button class="btn" id="btn-pick-file">上传文件</button>
+        <button class="btn" id="btn-region" style="grid-column:1/-1">区域截图与录制</button>
       </div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;">
         <button class="btn chord-btn" data-chord="alt_tab">Alt+Tab</button>
@@ -1392,9 +1778,16 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     </div>
   </section>
 </aside>
-
+"###,
+    include_str!("region.html"),
+    r###"
 <script>
 (() => {
+"###,
+    include_str!("region-worker.js"),
+    include_str!("region-recorder.js"),
+    include_str!("region.js"),
+    r###"
   const params = new URLSearchParams(location.search);
   const isPopout = params.get('popout') === '1';
 
@@ -1419,6 +1812,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   let reconnectTimer = null;
   let reconnectDelay = 700;
   let isAuthenticated = false;
+  let touchMode = 'direct'; // 'direct' | 'trackpad' | 'joystick'
   let trackpadMode = false;
   let qualityTier = 2; // 2=Lossless, 1=Balanced, 3=LowBw
 
@@ -1439,13 +1833,14 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   let thumbEpoch = Date.now();
   let toastTimer = null;
 
-  function showToast(msg) {
+  function showToast(msg, wmFeedback = false) {
     const el = document.getElementById('toast');
     if (!el) return;
     el.textContent = msg;
+    el.classList.toggle('wm-feedback', wmFeedback);
     el.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+    toastTimer = setTimeout(() => el.classList.remove('show'), wmFeedback ? 3000 : 1800);
   }
 
   setInterval(() => {
@@ -1486,6 +1881,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
   function ensureCanvasSize(w, h) {
     if (!imgData || canvas.width !== w || canvas.height !== h) {
+      region.invalidate('画面尺寸变化');
       canvas.width = w;
       canvas.height = h;
       vcurX = Math.min(w - 1, Math.round(w * 0.5));
@@ -1573,6 +1969,33 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   const ackBuf = new ArrayBuffer(8);
   const ackDv = new DataView(ackBuf);
 
+  // Optional timing only: no input values, pixels or cross-machine clock subtraction.
+  const traceMoves = params.get('moveTiming') === '1';
+  const moveTimes = new Map(), frameTimes = new Map(), samples = [];
+  let moveId = 0, moveAt = 0, pendingSeq = null;
+  if (traceMoves) window.omniMoveTimings = () => samples.map(row => ({ ...row }));
+  function remember(map, id, value) {
+    if (map.size >= 256) map.delete(map.keys().next().value);
+    map.set(id, value);
+  }
+  function finishTiming(seq) {
+    const f = frameTimes.get(seq);
+    if (!f || !f.server || f.end == null) return;
+    const {id, injectUs, captureWaitUs, captureUs, scanUs, encodeUs, sendUs} = f.server;
+    const m = moveTimes.get(id);
+    frameTimes.delete(seq);
+    if (!m) return;
+    moveTimes.delete(id);
+    if (samples.length >= 256) samples.shift();
+    samples.push({id, seq, dispatchMs: m.sent - m.at, sendToReceiveMs: f.rx - m.sent,
+      decodeMs: f.decode, rafWaitMs: f.draw - f.ready, canvasMs: f.end - f.draw,
+      inputToCanvasMs: f.end - m.at, injectUs, captureWaitUs, captureUs, scanUs, encodeUs, sendUs});
+  }
+  function receiveTiming(msg) {
+    const f = frameTimes.get(msg.seq);
+    if (f) { f.server = msg; finishTiming(msg.seq); }
+  }
+
   let rafPresentId = 0;
   let dirtyBBox = null;
   let dirtySmallRects = [];
@@ -1580,6 +2003,8 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   function presentPendingCanvas() {
     rafPresentId = 0;
     if (!imgData) return;
+    const timing = traceMoves && frameTimes.get(pendingSeq);
+    if (timing) timing.draw = performance.now();
     if (dirtySmallRects !== null && dirtySmallRects.length > 0 && dirtySmallRects.length <= 20) {
       for (let i = 0; i < dirtySmallRects.length; i++) {
         const r = dirtySmallRects[i];
@@ -1596,6 +2021,12 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
         dirtyBBox[3] - dirtyBBox[1]
       );
     }
+    if (timing) {
+      timing.end = performance.now();
+      finishTiming(pendingSeq);
+      pendingSeq = null;
+    }
+    if (dirtyBBox) region.present(imgData, dirtyBBox);
     dirtyBBox = null;
     dirtySmallRects = [];
   }
@@ -1688,6 +2119,12 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
     frameCounter++;
     lastDecMs = performance.now() - t0;
+    if (traceMoves) {
+      // Earlier deltas still apply, but only the last frame is submitted as such.
+      if (pendingSeq !== null) frameTimes.delete(pendingSeq);
+      pendingSeq = pktSeq;
+      remember(frameTimes, pktSeq, {rx: t0, decode: lastDecMs, ready: performance.now()});
+    }
 
     if (ws && ws.readyState === 1) {
       ackDv.setUint8(0, 8);
@@ -1704,12 +2141,17 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   // Anti-Stuck Input Tracking
   const inputBuf = new ArrayBuffer(16);
   const inputDv = new DataView(inputBuf);
-  let moveRafId = 0;
+  const fastMove = params.get('fastMove') === '1';
+  let moveRafId = 0, moveTimer = null, lastMoveSent = -Infinity;
   let moveDirty = false;
   let heldButtonsMask = 0;
   const heldKeys = new Map();
 
   function releaseAllInputs() {
+    if (fastMove) {
+      flushPendingMove();
+      lastMoveSent = -Infinity;
+    }
     if (ws && ws.readyState === 1) {
       for (let btn = 1; btn <= 3; btn++) {
         if (heldButtonsMask & (1 << btn)) {
@@ -1764,8 +2206,24 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     }
   }
 
-  function connectStream(monId) {
+  function endStreamInputs() {
+    // A suspended RAF can outlive the old socket. Never replay it on a new monitor.
+    // releaseAllInputs only sends releases while the old socket is writable.
+    clipSync.pause();
     releaseAllInputs();
+    cancelScheduledMove();
+    moveDirty = false;
+    if (traceMoves) { moveTimes.clear(); frameTimes.clear(); pendingSeq = null; }
+  }
+
+  function connectStream(monId) {
+    endStreamInputs();
+    region.invalidate('切换画面');
+    if (rafPresentId) cancelAnimationFrame(rafPresentId);
+    rafPresentId = 0;
+    dirtyBBox = null;
+    dirtySmallRects = [];
+    imgData = imgU32 = null;
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     currentMon = monId;
     renderHudMonitors();
@@ -1781,7 +2239,8 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const qMode = qualityTier === 2 ? 'lossless' : (qualityTier === 3 ? 'lowbw' : 'adaptive');
-    const sock = new WebSocket(`${proto}//${location.host}/ws/stream/${monId}?quality=${qMode}`);
+    const timingQuery = traceMoves ? '&moveTiming=1' : '';
+    const sock = new WebSocket(`${proto}//${location.host}/ws/stream/${monId}?quality=${qMode}${timingQuery}`);
     sock.binaryType = 'arraybuffer';
     ws = sock;
 
@@ -1789,9 +2248,12 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       if (ws !== sock) return;
       reconnectDelay = 700;
       topbarEl.classList.remove('offline');
+      clipSync.resume();
     };
     sock.onclose = () => {
       if (ws !== sock) return;
+      endStreamInputs();
+      region.invalidate('连接已断开');
       topbarEl.classList.add('offline');
       if (isAuthenticated) {
         reconnectTimer = setTimeout(() => connectStream(currentMon), reconnectDelay);
@@ -1799,11 +2261,13 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       }
     };
     sock.onmessage = (ev) => {
+      if (ws !== sock) return;
       if (ev.data instanceof ArrayBuffer) {
         handleBinaryPacket(ev.data);
       } else if (typeof ev.data === 'string') {
         try {
           const msg = JSON.parse(ev.data);
+          if (traceMoves && msg.event === 'move_timing') receiveTiming(msg);
           if (msg.event === 'ime_status' && msg.ime) applyImeState(msg.ime);
           else if (msg.event === 'stream_telemetry') serverRttMs = msg.rtt_ms || 0;
         } catch (_) {}
@@ -1813,8 +2277,13 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     document.title = mInfo ? `OmniDesk · ${mInfo.monitor.name}` : 'OmniDesk';
   }
 
-  function flushPendingMove() {
+  function cancelScheduledMove() {
+    if (moveTimer !== null) { clearTimeout(moveTimer); moveTimer = null; }
     if (moveRafId) { cancelAnimationFrame(moveRafId); moveRafId = 0; }
+  }
+
+  function flushPendingMove() {
+    cancelScheduledMove();
     if (!moveDirty) return;
     moveDirty = false;
     if (!ws || ws.readyState !== 1) return;
@@ -1822,18 +2291,36 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     inputDv.setUint16(2, currentMon, true);
     inputDv.setInt32(4, vcurX, true);
     inputDv.setInt32(8, vcurY, true);
-    ws.send(inputBuf);
+    if (fastMove) lastMoveSent = performance.now();
+    if (traceMoves) {
+      const packet = new Uint8Array(20);
+      packet.set(new Uint8Array(inputBuf));
+      moveId = (moveId + 1) >>> 0 || 1;
+      new DataView(packet.buffer).setUint32(16, moveId, true);
+      remember(moveTimes, moveId, {at: moveAt, sent: performance.now()});
+      ws.send(packet.buffer);
+    } else ws.send(inputBuf);
   }
 
   function sendMove(x, y) {
+    if (region.blocked()) return;
+    if (traceMoves) moveAt = performance.now();
     vcurX = Math.max(0, Math.min(canvas.width - 1, Math.round(x)));
     vcurY = Math.max(0, Math.min(canvas.height - 1, Math.round(y)));
     updateVirtualCursorDom();
     moveDirty = true;
-    if (!moveRafId) moveRafId = requestAnimationFrame(flushPendingMove);
+    if (!fastMove) {
+      if (!moveRafId) moveRafId = requestAnimationFrame(flushPendingMove);
+      return;
+    }
+    // Leading edge plus one latest-position trailing send. Never queue a burst.
+    const wait = 16 - (performance.now() - lastMoveSent);
+    if (wait <= 0) flushPendingMove();
+    else if (moveTimer === null) moveTimer = setTimeout(flushPendingMove, Math.ceil(wait));
   }
 
   function sendButton(btn, pressed) {
+    if (region.blocked()) return;
     flushPendingMove();
     if (pressed) heldButtonsMask |= (1 << btn);
     else heldButtonsMask &= ~(1 << btn);
@@ -1845,7 +2332,9 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   }
 
   function sendScrollTicks(dx, dy) {
+    if (region.blocked()) return;
     if ((dx === 0 && dy === 0) || !ws || ws.readyState !== 1) return;
+    if (fastMove) flushPendingMove();
     inputDv.setUint8(0, 3);
     inputDv.setInt16(2, Math.max(-5, Math.min(5, dx)), true);
     inputDv.setInt16(4, Math.max(-5, Math.min(5, dy)), true);
@@ -2005,6 +2494,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   // Keyboard & Conflict-Free Remote IME Hotkeys (⌥Space & Double-Shift)
   function sendKeyTap(keyName, code = 0) {
     if (!ws || ws.readyState !== 1) return;
+    if (fastMove) flushPendingMove();
     ws.send(JSON.stringify({ type: 'key', key: keyName, code, pressed: true }));
     ws.send(JSON.stringify({ type: 'key', key: keyName, code, pressed: false }));
   }
@@ -2012,38 +2502,62 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   let shiftSoloCandidate = false;
   let lastShiftUpTs = 0;
 
+  const region = createRegionCapture({
+    canvas, showToast, fullScreenPng: triggerSnapshotDownload,
+    allowed: () => isAuthenticated && ws?.readyState === 1 && pluginEnabledMap['capture.lossless_snapshot'] === true,
+    releaseInput() {
+      // Retire pending clipboard reads and paste chords before selection or review.
+      clipSync.pause();
+      cancelScheduledMove();
+      moveDirty = false;
+      clearTimeout(longPressTimer);
+      totalTravel = 999;
+      shiftSoloCandidate = false;
+      lastShiftUpTs = 0;
+      resetStick();
+      vmDragLocked = false;
+      vmDragLockBtn.classList.remove('active');
+      releaseAllInputs();
+    },
+    closeTools() {
+      setKeyStripOpen(false);
+      setPanelOpen(false);
+      setQuickPickerOpen(false);
+    }
+  });
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       const qdp = document.getElementById('qd-picker');
       if (qdp && qdp.classList.contains('open')) {
         e.preventDefault();
-        qdp.classList.remove('open');
-        document.getElementById('qd-edit').classList.remove('active');
+        setQuickPickerOpen(false);
         canvas.focus();
         return;
       }
       const wm = document.getElementById('win-modal');
       if (wm && wm.classList.contains('open')) {
+        if (e.isComposing) return;
         e.preventDefault();
-        wm.classList.remove('open');
-        canvas.focus();
+        if (!wmActions.hidden) closeWmActions();
+        else if (wmDragWindow) clearWmDrag();
+        else closeWindowManager();
         return;
       }
       const cp = document.getElementById('clip-modal');
       if (cp.classList.contains('open')) {
         e.preventDefault();
-        cp.classList.remove('open');
-        canvas.focus();
+        clipSync.close();
         return;
       }
     }
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     const inField = (tag === 'INPUT' || tag === 'TEXTAREA') && document.activeElement.id !== 'mobile-ime';
 
-    if (!inField && e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyW') {
+    if ((!inField || document.activeElement === wmFilter) && e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyW') {
       e.preventDefault();
       e.stopPropagation();
-      toggleWindowManager();
+      if (!e.repeat) toggleWindowManager();
       return;
     }
     if (!inField && e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'Space') {
@@ -2079,12 +2593,14 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
   canvas.addEventListener('keydown', (e) => {
     if (!ws || ws.readyState !== 1) return;
+    if (clipSync.keyDown(e)) return;
     if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'Space') {
       e.preventDefault();
       return;
     }
     e.preventDefault();
     const code = e.keyCode || 0;
+    if (fastMove) flushPendingMove();
     heldKeys.set(e.key, code);
     ws.send(JSON.stringify({ type: 'key', key: e.key, code, pressed: true }));
   });
@@ -2092,57 +2608,240 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   canvas.addEventListener('keyup', (e) => {
     if (!ws || ws.readyState !== 1) return;
     e.preventDefault();
+    if (clipSync.keyUp(e)) return;
     const code = e.keyCode || 0;
+    if (fastMove) flushPendingMove();
     heldKeys.delete(e.key);
     ws.send(JSON.stringify({ type: 'key', key: e.key, code, pressed: false }));
   });
 
-  // Mobile Soft Keyboard Bridge
+  // Mobile Soft Keyboard Bridge & IME Input Bar
   const ime = document.getElementById('mobile-ime');
   const keyStrip = document.getElementById('key-strip');
+  const imeSendBtn = document.getElementById('btn-ime-send');
   let imeComposing = false;
+  let imeLockUntil = 0;
+
+  function sendImeText(raw) {
+    if (!raw || !ws || ws.readyState !== 1) return;
+    if (fastMove) flushPendingMove();
+    ws.send(JSON.stringify({ type: 'text', text: raw }));
+  }
+
+  function syncKeyStripPosition() {
+    if (!keyStrip.classList.contains('open')) return;
+    const vv = window.visualViewport;
+    if (vv) {
+      const kbdH = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      keyStrip.style.bottom = kbdH > 40 ? `${Math.round(kbdH + 8)}px` : 'calc(52px + env(safe-area-inset-bottom, 0px))';
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncKeyStripPosition);
+    window.visualViewport.addEventListener('scroll', syncKeyStripPosition);
+  }
+
   function setKeyStripOpen(open) {
     keyStrip.classList.toggle('open', open);
     document.getElementById('btn-kbd').classList.toggle('active', open);
-    if (open) { ime.value = ''; ime.focus(); }
-    else { ime.blur(); }
+    if (open) {
+      ime.value = '';
+      syncKeyStripPosition();
+      ime.focus();
+    } else {
+      ime.blur();
+    }
   }
   document.getElementById('btn-kbd').onclick = () => setKeyStripOpen(!keyStrip.classList.contains('open'));
+
   ime.addEventListener('compositionstart', () => { imeComposing = true; });
   ime.addEventListener('compositionend', (e) => {
     imeComposing = false;
+    imeLockUntil = performance.now() + 50;
     const text = ime.value || e.data || '';
-    if (text && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'text', text }));
+    if (text) sendImeText(text);
     ime.value = '';
   });
   ime.addEventListener('input', (e) => {
-    if (imeComposing || e.isComposing) return;
-    if (ime.value && ws && ws.readyState === 1) {
-      ws.send(JSON.stringify({ type: 'text', text: ime.value }));
+    if (imeComposing || e.isComposing || performance.now() < imeLockUntil) return;
+    if (ime.value) {
+      sendImeText(ime.value);
       ime.value = '';
     }
   });
   ime.addEventListener('keydown', (e) => {
-    if (['Backspace', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
+    if (imeComposing || e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (ime.value) {
+        sendImeText(ime.value);
+        ime.value = '';
+      } else {
+        sendKeyTap('Enter', 13);
+      }
+      return;
+    }
+    if (e.key === 'Backspace' && ime.value === '') {
+      e.preventDefault();
+      sendKeyTap('Backspace', 8);
+      return;
+    }
+    if (e.key === 'Escape' || e.key === 'Tab') {
       e.preventDefault();
       sendKeyTap(e.key, e.keyCode || 0);
     }
   });
+  imeSendBtn.addEventListener('pointerdown', (e) => e.preventDefault());
+  imeSendBtn.onclick = () => {
+    if (ime.value) {
+      sendImeText(ime.value);
+      ime.value = '';
+    }
+    ime.focus();
+  };
   for (const chip of document.querySelectorAll('.kchip')) {
+    chip.addEventListener('pointerdown', (e) => e.preventDefault());
     chip.onclick = () => { sendKeyTap(chip.dataset.key); ime.focus(); };
   }
 
-  // Mobile Touch Controls
-  function toggleTouchTrackpadMode() {
-    trackpadMode = !trackpadMode;
+  // Mobile Touch & Virtual Mouse Joystick Controls
+  const vmousePod = document.getElementById('vmouse-pod');
+  const vmStick = document.getElementById('vm-stick');
+  const vmPuck = document.getElementById('vm-puck');
+  const vmDragLockBtn = document.getElementById('vm-drag-lock');
+  let vmDragLocked = false;
+  let stickVecX = 0, stickVecY = 0, stickActive = false, stickRaf = 0;
+
+  function stepJoystick() {
+    if (!stickActive || (stickVecX === 0 && stickVecY === 0)) {
+      stickRaf = 0;
+      return;
+    }
+    const mag = Math.hypot(stickVecX, stickVecY);
+    if (mag > 0.08) {
+      const speed = Math.pow(mag, 1.45) * 16;
+      const nx = Math.max(0, Math.min(canvas.width - 1, vcurX + (stickVecX / mag) * speed));
+      const ny = Math.max(0, Math.min(canvas.height - 1, vcurY + (stickVecY / mag) * speed));
+      sendMove(nx, ny);
+    }
+    stickRaf = requestAnimationFrame(stepJoystick);
+  }
+
+  function updateStickFromTouch(clientX, clientY) {
+    const r = vmStick.getBoundingClientRect();
+    const cx = r.left + r.width * 0.5;
+    const cy = r.top + r.height * 0.5;
+    const maxR = r.width * 0.5 - 16;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    vmPuck.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    stickVecX = dx / Math.max(1, maxR);
+    stickVecY = dy / Math.max(1, maxR);
+    if (!stickRaf && stickActive) stickRaf = requestAnimationFrame(stepJoystick);
+  }
+
+  function resetStick() {
+    stickActive = false;
+    stickVecX = 0;
+    stickVecY = 0;
+    vmPuck.style.transform = 'translate3d(0, 0, 0)';
+    if (stickRaf) { cancelAnimationFrame(stickRaf); stickRaf = 0; }
+  }
+
+  vmStick.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try { vmStick.setPointerCapture(e.pointerId); } catch (_) {}
+    stickActive = true;
+    updateStickFromTouch(e.clientX, e.clientY);
+  });
+  vmStick.addEventListener('pointermove', (e) => {
+    if (!stickActive) return;
+    e.preventDefault();
+    updateStickFromTouch(e.clientX, e.clientY);
+  });
+  vmStick.addEventListener('pointerup', resetStick);
+  vmStick.addEventListener('pointercancel', resetStick);
+
+  // Draggable Virtual Mouse Pod Header
+  (function initVmPodDrag() {
+    const head = document.getElementById('vm-drag-head');
+    let dragging = false, sx = 0, sy = 0, origLeft = 0, origTop = 0;
+    head.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.id === 'vm-drag-lock') return;
+      e.preventDefault();
+      dragging = true;
+      try { head.setPointerCapture(e.pointerId); } catch (_) {}
+      const r = vmousePod.getBoundingClientRect();
+      origLeft = r.left;
+      origTop = r.top;
+      sx = e.clientX;
+      sy = e.clientY;
+      vmousePod.style.right = 'auto';
+      vmousePod.style.bottom = 'auto';
+      vmousePod.style.left = `${origLeft}px`;
+      vmousePod.style.top = `${origTop}px`;
+    });
+    head.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const nx = Math.max(6, Math.min(window.innerWidth - vmousePod.offsetWidth - 6, origLeft + (e.clientX - sx)));
+      const ny = Math.max(6, Math.min(window.innerHeight - vmousePod.offsetHeight - 6, origTop + (e.clientY - sy)));
+      vmousePod.style.left = `${nx}px`;
+      vmousePod.style.top = `${ny}px`;
+    });
+    const endDrag = () => { dragging = false; };
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+  })();
+
+  document.getElementById('vm-lclick').onclick = () => {
+    if (vmDragLocked) {
+      vmDragLocked = false;
+      vmDragLockBtn.classList.remove('active');
+    }
+    sendButton(1, true);
+    sendButton(1, false);
+  };
+  document.getElementById('vm-rclick').onclick = () => { sendButton(2, true); sendButton(2, false); };
+  document.getElementById('vm-sup').onclick = () => sendScrollTicks(0, 2);
+  document.getElementById('vm-sdown').onclick = () => sendScrollTicks(0, -2);
+  vmDragLockBtn.onclick = () => {
+    vmDragLocked = !vmDragLocked;
+    vmDragLockBtn.classList.toggle('active', vmDragLocked);
+    sendButton(1, vmDragLocked);
+    showToast(vmDragLocked ? '左键拖拽已锁定，摇杆可拖选/移窗' : '已释放左键拖拽');
+  };
+
+  function setTouchMode(nextMode) {
+    if (vmDragLocked && nextMode !== 'joystick') {
+      vmDragLocked = false;
+      vmDragLockBtn.classList.remove('active');
+      sendButton(1, false);
+    }
+    touchMode = nextMode;
+    trackpadMode = (touchMode !== 'direct');
     const mobBtn = document.getElementById('btn-touch-mode');
     if (mobBtn) {
-      mobBtn.textContent = trackpadMode ? '触控板' : '直触';
-      mobBtn.classList.toggle('active', !trackpadMode);
+      mobBtn.textContent = touchMode === 'joystick' ? '摇杆' : (touchMode === 'trackpad' ? '触控板' : '直触');
+      mobBtn.classList.toggle('active', touchMode !== 'direct');
     }
+    vmousePod.classList.toggle('open', touchMode === 'joystick');
     updateVirtualCursorDom();
     renderQuickDock();
-    showToast(trackpadMode ? '已切至虚拟触控板模式' : '已切至直触点击模式');
+  }
+
+  function toggleTouchTrackpadMode() {
+    const next = touchMode === 'direct' ? 'trackpad' : (touchMode === 'trackpad' ? 'joystick' : 'direct');
+    setTouchMode(next);
+    const msg = next === 'joystick'
+      ? '已切至摇杆鼠标模式（可拖动浮窗）'
+      : (next === 'trackpad' ? '已切至虚拟触控板模式' : '已切至直触点击模式');
+    showToast(msg);
   }
   document.getElementById('btn-touch-mode').onclick = toggleTouchTrackpadMode;
   document.getElementById('btn-rclick').onclick = () => { sendButton(2, true); sendButton(2, false); };
@@ -2195,210 +2894,508 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   const winModal = document.getElementById('win-modal');
   const wmGrid = document.getElementById('wm-grid');
   const wmFilter = document.getElementById('wm-filter');
+  const wmStatus = document.getElementById('wm-status');
+  const wmCount = document.getElementById('wm-count');
+  const wmRefresh = document.getElementById('btn-wm-refresh');
   const btnWmCage = document.getElementById('btn-wm-cage');
-  const wmCageLabel = document.getElementById('wm-cage-label');
   let wmState = { monitors: [], windows: [], cage_enabled: false, active_remote_monitor: null };
-  let wmDragWinId = null;
+  let wmDragWindow = null;
+  let wmRevision = 0;
 
   function updateWmCageUi() {
     const on = !!pluginEnabledMap['window.remote_screen_cage'];
     btnWmCage.classList.toggle('on', on);
-    wmCageLabel.textContent = on ? '弹窗锁定当前屏：开' : '弹窗锁定当前屏：关';
+    btnWmCage.setAttribute('aria-pressed', String(on));
   }
 
   function escapeHtml(s) {
     return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  const wmScreens = document.getElementById('wm-screens');
+  const wmActions = document.getElementById('wm-actions');
+  let wmScope = null;
+  let wmChosen = null;
+  let wmMenuTrigger = null;
+  const wmColors = ['#7faaff', '#ad92ef', '#65ceb7', '#f0ad72'];
+
+  function wmIcon(path) {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+  }
+
+  function wmAppIcon(w) {
+    const name = w.app_class || '';
+    const kinds = [
+      [/edge|chrome|chromium|firefox|browser/i, '#73dace', 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18'],
+      [/code|cursor|idea|sublime/i, '#8abaff', 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'],
+      [/terminal|kitty|shell|alacritty|konsole/i, '#bca5ff', 'm5 6 6 6-6 6m8 0h6'],
+      [/files|nautilus|thunar|dolphin/i, '#f2c076', 'M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18'],
+      [/notes|editor|writer|office|gedit|obsidian/i, '#9bdc9e', 'M6 3h9l4 4v14H5V3ZM9 9h3m-3 4h6m-6 4h4'],
+      [/image|blender|inkscape|gimp|design/i, '#f6a5bb', 'M3 5h18v14H3zM3 17l5-5 4 4 4-5 5 6M9 9h.1'],
+    ];
+    const [, color, path] = kinds.find(([pattern]) => pattern.test(name)) || [null, '#a5c4ef'];
+    const [initial = '?'] = (name || w.title || '').trim();
+    return `<span class="wm-app-icon" aria-hidden="true" style="--app-color:${color};--app-bg:${color}20">
+      ${path ? wmIcon(path) : escapeHtml(initial.toUpperCase())}</span>`;
+  }
+
+  function setWmStatus(message = wmState.monitors.length > 1 ? '拖到目标屏幕或点「···」移动' : '点「···」固定或关闭窗口', kind = '') {
+    wmStatus.textContent = message;
+    wmStatus.title = message;
+    wmStatus.dataset.kind = kind;
+  }
+
+  function chooseWmRow(row) {
+    if (row === wmChosen) return;
+    wmChosen?.classList.remove('chosen');
+    wmChosen = row;
+    row?.classList.add('chosen');
+  }
+
+  function visibleWmRows() {
+    return [...wmGrid.querySelectorAll('.wm-group:not([hidden]) .wm-win:not([hidden])')];
+  }
+
+  // Only the result list changes size. Every physical screen remains a drop target.
+  function filterWindowManager(reset = true) {
+    const q = wmFilter.value.trim().toLowerCase();
+    const all = wmScreens.firstElementChild;
+    if (!all) return;
+    let total = 0, shown = 0;
+    for (const group of wmGrid.querySelectorAll('.wm-group')) {
+      const id = Number(group.dataset.monId);
+      const screen = wmScreens.querySelector(`[data-mon-id="${id}"]`);
+      const inScope = wmScope === null || wmScope === id;
+      let count = 0;
+      for (const row of group.querySelectorAll('.wm-win')) {
+        row.hidden = !row.dataset.search.includes(q);
+        if (!row.hidden) count++;
+      }
+      total += count;
+      if (inScope) shown += count;
+      group.hidden = !inScope || (wmScope === null && !count);
+      group.querySelector('.wm-empty').hidden = !!count || !!q;
+      screen.setAttribute('aria-pressed', String(wmScope === id));
+      screen.querySelector('.wm-screen-count').textContent = count;
+    }
+    all.setAttribute('aria-pressed', String(wmScope === null));
+    all.querySelector('.wm-screen-count').textContent = total;
+    wmCount.textContent = q ? `${shown} 个结果` : '';
+    const empty = document.getElementById('wm-no-results');
+    empty.hidden = shown > 0 || (!q && wmScope !== null);
+    if (!empty.hidden) {
+      const elsewhere = wmScope !== null && total > 0;
+      const reload = !wmState.monitors.length || !q;
+      empty.querySelector('strong').textContent = !wmState.monitors.length ? '未检测到屏幕' : !q ? '暂无窗口' :
+        (elsewhere ? '此屏幕没有匹配的窗口' : '没有找到匹配的窗口');
+      const button = empty.querySelector('button');
+      button.textContent = reload ? '重新加载' : (elsewhere ? `查看全部 ${total} 个结果` : '清除搜索');
+      button.onclick = () => {
+        if (reload) { wmRefresh.focus(); wmRefresh.click(); return; }
+        if (elsewhere) wmScope = null;
+        else wmFilter.value = '';
+        filterWindowManager();
+        wmFilter.focus();
+      };
+    }
+    document.getElementById('wm-selection').textContent = '';
+    const visible = visibleWmRows();
+    if (reset || !visible.includes(wmChosen)) chooseWmRow(visible[0] || null);
+    if (reset) {
+      wmGrid.scrollTop = 0;
+      if (!wmRefresh.disabled) setWmStatus();
+    }
+  }
+
+  function closeWmActions(restore = true) {
+    wmActions.hidden = true;
+    wmMenuTrigger?.setAttribute('aria-expanded', 'false');
+    if (restore) wmMenuTrigger?.focus({ preventScroll: true });
+    wmMenuTrigger = null;
+  }
+
+  function openWmActions(trigger, w, mon, mons) {
+    if (wmRefresh.disabled) return;
+    if (trigger === wmMenuTrigger) { closeWmActions(); return; }
+    closeWmActions(false);
+    chooseWmRow(trigger.closest('.wm-win'));
+    wmMenuTrigger = trigger;
+    trigger.setAttribute('aria-expanded', 'true');
+    const pinned = (quickDockPrefs.pinned_apps || []).some(a => a.app_class?.toLowerCase() === w.app_class?.toLowerCase());
+    const details = [w.app_class, `${w.width}×${w.height}`, w.is_maximized && '最大化', w.is_dialog && '弹窗', w.is_minimized && '最小化'];
+    const destinations = mons.filter(m => m.id !== mon.id);
+    wmActions.innerHTML = `
+      <div class="wm-action-head">
+        <div class="wm-details">${escapeHtml(w.title || w.app_class || '未命名窗口')}
+          <small>${escapeHtml(details.filter(Boolean).join(' · '))}</small>
+        </div>
+        <button class="wm-icon-btn" data-act="dismiss" aria-label="收起操作菜单">${wmIcon('m6 6 12 12M6 18 18 6')}</button>
+      </div>
+      ${destinations.length ? `<div class="wm-targets"><span>移动到</span>${destinations.map(m => `
+        <button data-act="${m.id === currentMon ? 'pull' : 'move'}" data-target="${m.id}" aria-label="移动到 ${escapeHtml(m.name)}${m.id === currentMon ? '（当前查看）' : ''}">
+          <span class="wm-action-dot" style="--screen-color:${wmColors[mons.indexOf(m) % wmColors.length]}"></span>
+          <span class="wm-action-label">${escapeHtml(m.name)}</span>${m.id === currentMon ? '当前查看' : ''}
+        </button>`).join('')}</div>` : ''}
+      ${w.app_class ? `<button data-act="pin" aria-pressed="${pinned}">${wmIcon('m8 4 12 12m-9-9 4-4 6 6-4 4m-8-7-4 6 7 7 6-4M9 16l-6 6')}
+        ${pinned ? '从悬浮栏取消固定' : '固定到悬浮栏'}</button>` : ''}
+      <button data-act="close">${wmIcon('m6 6 12 12M6 18 18 6')}关闭窗口</button>`;
+    wmActions.onclick = e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      closeWmActions();
+      if (btn.dataset.act === 'dismiss') return;
+      if (btn.dataset.act === 'pin') togglePinnedApp(w.app_class, shortAppLabel(w.app_class, w.title), '');
+      else if (btn.dataset.act === 'close') runWindowAction(w, 'close', mon);
+      else runWindowAction(w, 'move', mons.find(m => m.id === Number(btn.dataset.target)));
+    };
+    wmActions.hidden = false;
+    wmActions.scrollTop = 0;
+    placeWmActions();
+    (wmActions.querySelector('[data-target]') || wmActions.querySelector('button')).focus();
+  }
+
+  function placeWmActions() {
+    if (!wmMenuTrigger) return;
+    const box = wmActions.parentElement.getBoundingClientRect();
+    const anchor = wmMenuTrigger.getBoundingClientRect();
+    const maxTop = box.height - wmActions.offsetHeight - 12;
+    wmActions.style.top = `${Math.max(12, Math.min(maxTop, anchor.bottom - box.top + 4))}px`;
+  }
+  window.addEventListener('resize', placeWmActions);
+
+  function clearWmDrag() {
+    if (!wmDragWindow) return;
+    wmDragWindow = null;
+    winModal.classList.remove('moving');
+    winModal.querySelectorAll('.dragging, .drag-over, .origin').forEach(el => el.classList.remove('dragging', 'drag-over', 'origin'));
+    setWmStatus();
+  }
+
+  function makeWmTarget(el, mon) {
+    el.ondragover = e => {
+      if (!wmDragWindow || wmDragWindow.monitor_id === mon.id) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (!el.classList.contains('drag-over')) {
+        el.classList.add('drag-over');
+        setWmStatus(`松开鼠标，移至 ${mon.name}`, 'drag');
+      }
+    };
+    el.ondragleave = e => {
+      if (!wmDragWindow || el.contains(e.relatedTarget)) return;
+      el.classList.remove('drag-over');
+      if (!winModal.querySelector('.drag-over')) setWmStatus('拖到高亮屏幕，松开即可移动', 'drag');
+    };
+    el.ondrop = e => {
+      if (!wmDragWindow) return;
+      e.preventDefault();
+      const w = wmDragWindow;
+      clearWmDrag();
+      if (w.monitor_id !== mon.id) runWindowAction(w, 'move', mon);
+    };
+  }
+
+  function createWmRow(w, mon, mons) {
+    const title = w.title || w.app_class || '未命名窗口';
+    const row = document.createElement('div');
+    row.className = 'wm-win';
+    row.dataset.winId = String(w.id);
+    row.dataset.search = `${w.title || ''}\n${w.app_class || ''}`.toLowerCase();
+    const tags = [w.app_class, w.is_dialog && '弹窗', w.is_minimized && '已最小化'].filter(Boolean);
+    row.innerHTML = `
+      <button class="wm-open wm-op" data-act="focus" title="${escapeHtml(title)}" aria-label="聚焦窗口：${escapeHtml(title)}">
+        ${wmAppIcon(w)}
+        <span class="wm-window-text">
+          <span class="wm-win-title">${escapeHtml(title)}</span>
+          <span class="wm-sub">${escapeHtml(tags.join(' · '))}${w.is_active ? `<em>${tags.length ? ' · ' : ''}正在使用</em>` : ''}</span>
+        </span>
+        <span class="wm-primary" aria-hidden="true"><span>聚焦<span>窗口</span></span>${wmIcon('M20 5v8H4m5-5-5 5 5 5')}</span>
+      </button>
+      <button class="wm-icon-btn wm-more wm-op" aria-label="更多操作：${escapeHtml(title)}" aria-expanded="false" aria-controls="wm-actions" title="移动、固定或关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true" style="fill:currentColor;stroke:none"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
+      </button>`;
+    const open = row.querySelector('.wm-open');
+    const more = row.querySelector('.wm-more');
+    open.onclick = () => runWindowAction(w, 'activate', mon);
+    more.onclick = () => openWmActions(more, w, mon, mons);
+    row.oncontextmenu = e => { e.preventDefault(); more.click(); };
+    row.onfocusin = () => chooseWmRow(row);
+    row.onpointermove = e => {
+      if (e.pointerType === 'mouse' && !e.buttons && wmActions.hidden && !wmDragWindow &&
+          !document.activeElement.matches('.wm-op:focus-visible')) chooseWmRow(row);
+    };
+    row.draggable = mons.length > 1;
+    row.ondragstart = e => {
+      if (wmRefresh.disabled || !wmActions.hidden) { e.preventDefault(); return; }
+      wmDragWindow = w;
+      e.dataTransfer.setData('text/plain', String(w.id));
+      e.dataTransfer.effectAllowed = 'move';
+      row.classList.add('dragging');
+      wmScreens.querySelector(`[data-mon-id="${mon.id}"]`).classList.add('origin');
+      winModal.classList.add('moving');
+      setWmStatus('拖到高亮屏幕，松开即可移动', 'drag');
+    };
+    row.ondragend = clearWmDrag;
+    return row;
+  }
+
   function renderWindowManager() {
     updateWmCageUi();
-    const q = (wmFilter.value || '').trim().toLowerCase();
-    const mons = [...(wmState.monitors || [])].sort((a, b) => (a.y - b.y) || (a.x - b.x));
-    const wins = (wmState.windows || []).filter((w) => {
-      if (!q) return true;
-      return (w.title || '').toLowerCase().includes(q) || (w.app_class || '').toLowerCase().includes(q);
-    });
-
-    wmGrid.innerHTML = '';
-    for (const mon of mons) {
-      const isCur = mon.id === currentMon;
-      const monWins = wins.filter((w) => w.monitor_id === mon.id);
-
-      const card = document.createElement('div');
-      card.className = 'wm-mon' + (isCur ? ' current' : '');
-      card.dataset.monId = String(mon.id);
-
-      card.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        card.classList.add('drag-over');
-      });
-      card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
-      card.addEventListener('drop', async (e) => {
-        e.preventDefault();
-        card.classList.remove('drag-over');
-        const raw = e.dataTransfer.getData('text/plain');
-        const wid = parseInt(raw || String(wmDragWinId || ''), 10);
-        wmDragWinId = null;
-        if (!Number.isFinite(wid)) return;
-        await moveRemoteWindow(wid, mon.id, mon.name);
-      });
-
-      const head = document.createElement('div');
-      head.className = 'wm-mon-head';
-      head.innerHTML = `
-        <span class="wm-mon-name" title="点击切换到此显示器查看">
-          <span>${escapeHtml(mon.name)}</span>
-          ${isCur ? '<span class="wm-badge">当前查看</span>' : ''}
-        </span>
-        <span class="wm-mon-meta">${mon.width}×${mon.height} · ${monWins.length} 窗</span>
-      `;
-      head.querySelector('.wm-mon-name').onclick = () => {
-        if (mon.id !== currentMon) connectStream(mon.id);
-        winModal.classList.remove('open');
-        canvas.focus();
+    clearWmDrag();
+    closeWmActions(false);
+    const mons = [...wmState.monitors].sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    if (!mons.some(m => m.id === wmScope)) wmScope = null;
+    const scroll = wmGrid.scrollTop;
+    const selected = wmChosen?.dataset.winId;
+    wmScreens.innerHTML = `
+      <button class="wm-screen">${wmIcon('M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z')}
+        <span class="wm-screen-info"><b>全部<span>窗口</span></b></span><span class="wm-screen-count"></span>
+      </button><div class="wm-screen-heading">显示器</div>`;
+    wmGrid.replaceChildren();
+    for (const [i, mon] of mons.entries()) {
+      const current = mon.id === currentMon;
+      const screen = document.createElement('button');
+      screen.className = 'wm-screen' + (current ? ' current' : '');
+      screen.title = `${mon.name} · ${mon.width}×${mon.height}${current ? ' · 当前查看' : ''}`;
+      screen.innerHTML = `
+        <span class="wm-monitor" aria-hidden="true"></span>
+        <span class="wm-screen-info"><b>${escapeHtml(mon.name)}</b>
+          <small>${current ? '当前查看' : `${mon.width} × ${mon.height}`}</small>
+        </span><span class="wm-screen-count"></span>`;
+      wmScreens.appendChild(screen);
+      const group = document.createElement('section');
+      group.className = 'wm-group';
+      group.setAttribute('aria-label', mon.name);
+      group.innerHTML = `
+        <div class="wm-group-head">
+          <h3 class="wm-mon-label" title="${escapeHtml(mon.name)}">${escapeHtml(mon.name)}</h3>
+          <button class="wm-view" aria-label="查看屏幕 ${escapeHtml(mon.name)}">查看屏幕 ${wmIcon('M6 18 18 6M6 6h12v12')}</button>
+        </div>
+        <div class="wm-empty"><strong>此屏幕暂无窗口</strong><span>在全部窗口中，将窗口拖到此屏幕。</span><button>查看全部窗口</button></div>`;
+      group.querySelector('.wm-empty button').onclick = () => {
+        wmScreens.firstElementChild.focus();
+        wmScreens.firstElementChild.click();
       };
-      card.appendChild(head);
-
-      const list = document.createElement('div');
-      list.className = 'wm-list';
-      if (!monWins.length) {
-        const empty = document.createElement('div');
-        empty.className = 'wm-empty';
-        empty.textContent = '拖拽窗口到此处移动';
-        list.appendChild(empty);
-      } else {
-        for (const w of monWins) {
-          const row = document.createElement('div');
-          row.className = 'wm-win' + (w.is_active ? ' active' : '');
-          row.draggable = true;
-          row.addEventListener('dragstart', (e) => {
-            wmDragWinId = w.id;
-            row.classList.add('dragging');
-            try { e.dataTransfer.setData('text/plain', String(w.id)); } catch (_) {}
-            e.dataTransfer.effectAllowed = 'move';
-          });
-          row.addEventListener('dragend', () => {
-            row.classList.remove('dragging');
-            wmDragWinId = null;
-          });
-
-          const initial = ((w.app_class || w.title || '?').trim()[0] || '?').toUpperCase();
-          const tags = [];
-          if (w.app_class) tags.push(w.app_class);
-          if (w.is_dialog) tags.push('弹窗');
-          if (w.is_maximized) tags.push('最大化');
-          if (w.is_minimized) tags.push('最小化');
-          tags.push(`${w.width}×${w.height}`);
-
-          row.innerHTML = `
-            <div class="wm-win-left">
-              <span class="wm-app-dot">${escapeHtml(initial)}</span>
-              <div class="wm-win-info">
-                <span class="wm-win-title" title="${escapeHtml(w.title)}">${escapeHtml(w.title)}</span>
-                <span class="wm-win-sub">${escapeHtml(tags.join(' · '))}</span>
-              </div>
-            </div>
-            <div class="wm-win-ops">
-              ${!isCur ? '<button class="wm-op pull" data-act="pull" title="一键拉到当前远程屏幕">拉到此屏</button>' : ''}
-              <button class="wm-op" data-act="focus" title="置顶聚焦">聚焦</button>
-              <button class="wm-op danger" data-act="close" title="关闭窗口">×</button>
-            </div>
-          `;
-
-          const pullBtn = row.querySelector('[data-act="pull"]');
-          if (pullBtn) {
-            pullBtn.onclick = (ev) => {
-              ev.stopPropagation();
-              const curMonObj = (wmState.monitors || []).find((m) => m.id === currentMon);
-              moveRemoteWindow(w.id, currentMon, curMonObj ? curMonObj.name : `#${currentMon}`);
-            };
-          }
-          row.querySelector('[data-act="focus"]').onclick = async (ev) => {
-            ev.stopPropagation();
-            const r = await fetch('/api/windows/activate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ window_id: w.id })
-            }).then(x => x.json());
-            if (r.ok) {
-              if (w.monitor_id !== currentMon) connectStream(w.monitor_id);
-              showToast(`已聚焦：${w.title.slice(0, 22)}`);
-              winModal.classList.remove('open');
-              canvas.focus();
-            } else {
-              showToast(r.error || '聚焦失败');
-            }
-          };
-          row.querySelector('[data-act="close"]').onclick = async (ev) => {
-            ev.stopPropagation();
-            const r = await fetch('/api/windows/close', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ window_id: w.id })
-            }).then(x => x.json());
-            if (r.ok) {
-              showToast('已发送关闭请求');
-              setTimeout(refreshWindowManager, 180);
-            } else {
-              showToast(r.error || '关闭失败');
-            }
-          };
-
-          list.appendChild(row);
-        }
+      group.querySelector('.wm-view').onclick = () => {
+        if (mon.id !== currentMon) connectStream(mon.id);
+        closeWindowManager();
+      };
+      for (const el of [screen, group]) {
+        el.dataset.monId = String(mon.id);
+        el.style.setProperty('--screen-color', wmColors[i % wmColors.length]);
+        makeWmTarget(el, mon);
       }
-      card.appendChild(list);
-      wmGrid.appendChild(card);
+      for (const w of wmState.windows) {
+        if (w.monitor_id === mon.id) group.appendChild(createWmRow(w, mon, mons));
+      }
+      wmGrid.appendChild(group);
     }
+    wmGrid.insertAdjacentHTML('beforeend', `<div id="wm-no-results" class="wm-empty" hidden>
+      ${wmIcon('M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0m-2 6 6 6')}<strong></strong><button></button></div>`);
+    chooseWmRow(wmGrid.querySelector(`[data-win-id="${selected}"]`));
+    filterWindowManager(false);
+    wmGrid.scrollTop = scroll;
   }
 
-  async function refreshWindowManager() {
+  wmScreens.onclick = e => {
+    const screen = e.target.closest('button');
+    if (!screen) return;
+    wmScope = screen.dataset.monId == null ? null : Number(screen.dataset.monId);
+    filterWindowManager();
+  };
+
+  // A newer refresh, action or dismissal supersedes any outstanding response.
+  async function refreshWindowManager(revision = ++wmRevision) {
+    if (!wmRefresh.disabled) setWmStatus('正在刷新窗口列表…', 'busy');
     try {
       const r = await fetch('/api/windows').then(x => x.json());
-      if (r && r.ok) {
-        wmState = r;
-        pluginEnabledMap['window.remote_screen_cage'] = !!r.cage_enabled;
-        renderQuickDock();
-        renderWindowManager();
-      } else if (r && r.error) {
-        showToast(r.error);
+      if (revision !== wmRevision) return false;
+      if (!r?.ok) {
+        setWmStatus(`刷新失败：${r?.error || '请重试'}`, 'error');
+        return false;
       }
-    } catch (_) {}
+      wmState = { ...r, monitors: r.monitors || [], windows: r.windows || [] };
+      pluginEnabledMap['window.remote_screen_cage'] = !!r.cage_enabled;
+      renderQuickDock();
+      renderWindowManager();
+      setWmStatus();
+      return true;
+    } catch (_) {
+      if (revision === wmRevision) setWmStatus('无法刷新窗口列表，请重试', 'error');
+      return false;
+    }
   }
 
-  async function moveRemoteWindow(winId, targetMonId, targetName) {
-    const r = await fetch('/api/windows/move', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ window_id: winId, monitor_id: targetMonId, activate: true })
-    }).then(x => x.json());
-    if (r && r.ok) {
-      showToast(`已移至 ${targetName}`);
-      setTimeout(refreshWindowManager, 140);
-    } else {
-      showToast((r && r.error) || '移动失败');
+  function setWmBusy(winId) {
+    const busy = winId != null;
+    wmRefresh.disabled = busy;
+    for (const row of wmGrid.querySelectorAll('.wm-win')) {
+      row.draggable = !busy && wmState.monitors.length > 1;
+      row.setAttribute('aria-busy', String(busy && row.dataset.winId === String(winId)));
     }
+    wmGrid.querySelectorAll('.wm-op').forEach(control => { control.disabled = busy; });
+  }
+
+  async function runWindowAction(w, action, target) {
+    if (wmRefresh.disabled) return;
+    const revision = ++wmRevision;
+    const trigger = document.activeElement;
+    const scope = wmScope;
+    const verb = { move: '移动', activate: '聚焦', close: '关闭' }[action];
+    const title = w.title || w.app_class || '未命名窗口';
+    const body = { window_id: w.id };
+    if (action === 'move') Object.assign(body, { monitor_id: target.id, activate: true });
+    const dialog = winModal.querySelector('.wm-box');
+    if (trigger.matches('.wm-op') || trigger === document.body) dialog.focus({ preventScroll: true });
+    setWmBusy(w.id);
+    setWmStatus(`正在${verb}${action === 'move' ? '至' : ' · '}${target.name}：${title}`, 'busy');
+    try {
+      const r = await fetch(`/api/windows/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }).then(x => x.json());
+      if (revision !== wmRevision) return;
+      if (!r?.ok) {
+        setWmStatus(`${verb}失败：${r?.error || title}`, 'error');
+        return;
+      }
+      if (action === 'activate') {
+        if (target.id !== currentMon) connectStream(target.id);
+        closeWindowManager();
+        showToast(`已聚焦 · ${target.name}：${title.length > 48 ? title.slice(0, 48) + '…' : title}`, true);
+        return;
+      }
+
+      // Let the desktop apply the request before checking the actual grouping.
+      await new Promise(resolve => setTimeout(resolve, action === 'move' ? 140 : 180));
+      if (revision !== wmRevision || !(await refreshWindowManager(revision))) return;
+      if (action === 'close') {
+        setWmStatus(`已发送关闭请求：${title}`, 'success');
+        return;
+      }
+      const moved = wmState.windows.find(item => item.id === w.id);
+      if (moved?.monitor_id !== target.id) {
+        setWmStatus(`尚未确认移至 ${target.name}，请刷新查看：${title}`, 'error');
+        return;
+      }
+      setWmStatus(`已移至 ${target.name}：${title}`, 'success');
+      if (wmScope !== null && wmScope === scope) {
+        wmScope = target.id;
+        filterWindowManager(false);
+        wmScreens.querySelector('[aria-pressed="true"]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+      const row = wmGrid.querySelector(`[data-win-id="${w.id}"]`);
+      if (row && !row.closest('[hidden]')) {
+        chooseWmRow(row);
+        row.scrollIntoView({ block: 'nearest' });
+        row.classList.add('arrived');
+        setTimeout(() => row.classList.remove('arrived'), 2600);
+      }
+    } catch (_) {
+      if (revision === wmRevision) setWmStatus(`${verb}失败，请刷新后重试：${title}`, 'error');
+    } finally {
+      if (revision === wmRevision) {
+        setWmBusy(null);
+        // Disabling or replacing the clicked control can leave focus on the page underneath.
+        if (document.activeElement === document.body || document.activeElement === dialog) {
+          const next = trigger.isConnected && trigger.matches('.wm-op') && !trigger.closest('[hidden]')
+            ? trigger : wmChosen?.querySelector('.wm-open');
+          (next || wmRefresh).focus();
+        }
+      }
+    }
+  }
+
+  function closeWindowManager() {
+    ++wmRevision;
+    closeWmActions(false);
+    clearWmDrag();
+    setWmBusy(null);
+    winModal.classList.remove('open');
+    qdItemsEl.querySelector('[data-item="win_mgr"]')?.classList.remove('active');
+    canvas.focus();
   }
 
   function openWindowManager() {
+    releaseAllInputs();
+    setQuickPickerOpen(false);
+    wmScope = null;
+    chooseWmRow(null);
     winModal.classList.add('open');
+    filterWindowManager();
+    if (matchMedia('(pointer: coarse)').matches) wmRefresh.focus();
+    else wmFilter.select();
     refreshWindowManager();
   }
 
   function toggleWindowManager() {
     if (winModal.classList.contains('open')) {
-      winModal.classList.remove('open');
-      canvas.focus();
+      closeWindowManager();
     } else {
       openWindowManager();
     }
   }
 
   document.getElementById('btn-win-mgr').onclick = openWindowManager;
-  winModal.onclick = () => { winModal.classList.remove('open'); canvas.focus(); };
-  document.getElementById('btn-wm-close').onclick = () => { winModal.classList.remove('open'); canvas.focus(); };
-  document.getElementById('btn-wm-refresh').onclick = refreshWindowManager;
-  wmFilter.oninput = renderWindowManager;
+  winModal.onclick = closeWindowManager;
+  // Dismiss the popover without also activating the window underneath it.
+  winModal.addEventListener('click', e => {
+    if (wmActions.hidden || wmActions.contains(e.target) || e.target.closest('.wm-more')) return;
+    const dismissOnly = !!e.target.closest('.wm-open') || e.target === winModal;
+    closeWmActions(dismissOnly);
+    if (dismissOnly) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  winModal.addEventListener('keydown', e => {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const inMenu = !wmActions.hidden;
+    if (!inMenu && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) &&
+        (e.target === wmFilter || e.target.closest('.wm-win'))) {
+      e.preventDefault();
+      wmChosen?.querySelector('.wm-more').click();
+      return;
+    }
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (inMenu && step) {
+      e.preventDefault();
+      const actions = [...wmActions.querySelectorAll('button')];
+      actions[(actions.indexOf(e.target) + step + actions.length) % actions.length].focus();
+      return;
+    }
+    const fromScreen = e.target.closest('.wm-screen');
+    if (!inMenu && step && (fromScreen || e.target === wmFilter || e.target.closest('.wm-win'))) {
+      e.preventDefault();
+      const rows = visibleWmRows();
+      if (!rows.length || wmRefresh.disabled) return;
+      const index = fromScreen ? (step > 0 ? 0 : rows.length - 1)
+        : (rows.indexOf(wmChosen) + step + rows.length) % rows.length;
+      const row = rows[index];
+      chooseWmRow(row);
+      row.scrollIntoView({ block: 'nearest' });
+      if (e.target === wmFilter) {
+        document.getElementById('wm-selection').textContent = `${index + 1} / ${rows.length} · ${row.querySelector('.wm-win-title').textContent}`;
+      } else row.querySelector('.wm-open').focus();
+      return;
+    }
+    if (e.target === wmFilter && e.key === 'Enter') {
+      e.preventDefault();
+      if (!e.repeat) wmChosen?.querySelector('.wm-open').click();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const controls = (inMenu ? wmActions : winModal).querySelectorAll(':is(button, input):enabled:not([hidden] *)');
+    const first = controls[0], last = controls[controls.length - 1];
+    if (e.target.matches('.wm-box') || e.target === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  });
+  document.getElementById('btn-wm-close').onclick = closeWindowManager;
+  wmRefresh.onclick = () => refreshWindowManager();
+  wmFilter.oninput = () => filterWindowManager();
   btnWmCage.onclick = async () => {
     await togglePluginById(
       'window.remote_screen_cage',
@@ -2408,51 +3405,389 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     updateWmCageUi();
   };
 
-  // Clipboard Modal
-  const clipModal = document.getElementById('clip-modal');
-  const clipArea = document.getElementById('clip-textarea');
+  // Clipboard sharing. Never persist contents or put them in feedback.
+  const clipSync = (() => {
+    const AUTO = 'clipboard.auto_sync', BRIDGE = 'input.clipboard_bridge';
+    const byId = id => document.getElementById(id);
+    const modal = byId('clip-modal'), area = byId('clip-textarea');
+    const help = byId('clip-help'), status = byId('clip-status'), toggleBtn = byId('btn-clip-autosync');
+    const isSetting = id => id === AUTO || id === BRIDGE;
+    const opened = () => modal.classList.contains('open');
+    const bridge = () => isAuthenticated && !switching && pluginEnabledMap[BRIDGE] === true;
+    const enabled = () => bridge() && pluginEnabledMap[AUTO] === true;
+    const active = () => enabled() && !opened() && !region.blocked() &&
+      !document.hidden && document.hasFocus() && ws?.readyState === 1;
+    const cancelled = Symbol('cancelled');
+    let generation = 0, settingsVersion = 0, switching = false, controller;
+    let queue = Promise.resolve(), queued = 0, baseline = null, full = true;
+    let readBlocked = false, writeBlocked = false, draft = 0;
+    let target = 0, barrier = null;
+    const intercepted = new Set();
+    const permissionDenied = error => ['NotAllowedError', 'SecurityError'].includes(error?.name);
 
-  async function pullClipboard(notify = false) {
-    try {
-      const r = await fetch('/api/clipboard').then(x => x.json());
-      if (r.ok) {
-        clipArea.value = r.text || '';
-        if (notify) showToast('已读取远端剪贴板');
-      } else if (notify) showToast(r.error || '读取失败');
-    } catch (_) {}
-  }
+    function feedback(message = '') {
+      if (message && help.title !== message && !opened()) showToast(message);
+      help.title = message;
+      help.style.display = message ? 'inline-flex' : 'none';
+      status.textContent = message || '手动传输 · 关闭后恢复已启用的自动同步';
+    }
 
-  function openClipboard() {
-    clipModal.classList.add('open');
-    pullClipboard(false);
-    setTimeout(() => clipArea.focus(), 30);
-  }
-  document.getElementById('btn-clip-mob').onclick = openClipboard;
-  clipModal.onclick = () => clipModal.classList.remove('open');
-  document.getElementById('btn-clip-pull').onclick = () => pullClipboard(true);
-  document.getElementById('btn-clip-copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(clipArea.value || ''); }
-    catch (_) { clipArea.select(); document.execCommand('copy'); }
-    showToast('已复制');
-  };
-  document.getElementById('btn-clip-push').onclick = async () => {
-    const r = await fetch('/api/clipboard', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: clipArea.value, type_into_focus: false })
-    }).then(x => x.json());
-    if (r.ok) { showToast('已写入远端剪贴板'); clipModal.classList.remove('open'); }
-    else showToast(r.error || '写入失败');
-  };
-  document.getElementById('btn-clip-type').onclick = async () => {
-    const r = await fetch('/api/clipboard', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: clipArea.value, type_into_focus: true })
-    }).then(x => x.json());
-    if (r.ok) { showToast('已直接输入远端窗口'); clipModal.classList.remove('open'); }
-    else showToast(r.error || '输入失败');
-  };
+    function pause(forget = false) {
+      generation++;
+      target++;
+      barrier = null;
+      controller?.abort();
+      full = true;
+      if (forget) {
+        baseline = null;
+        area.value = '';
+        draft++;
+        feedback();
+      }
+    }
+
+    function updateSwitch() {
+      const on = pluginEnabledMap[AUTO];
+      toggleBtn.disabled = switching;
+      toggleBtn.classList.toggle('on', on === true);
+      toggleBtn.setAttribute('aria-pressed', String(on === true));
+      byId('clip-autosync-label').textContent = '自动同步：' + (switching || on == null ? '待确认' : on ? '开' : '关');
+      if (on && pluginEnabledMap[BRIDGE] === false) feedback('剪贴板桥接已关闭，请检查插件设置');
+    }
+
+    function applyPlugin(p, version) {
+      if (!isSetting(p.id)) {
+        pluginEnabledMap[p.id] = !!p.enabled;
+        return;
+      }
+      if (switching || version !== settingsVersion) return;
+      if (pluginEnabledMap[p.id] !== !!p.enabled) pause(true);
+      pluginEnabledMap[p.id] = !!p.enabled;
+      updateSwitch();
+    }
+
+    async function request(url, body, signal) {
+      const timeout = new AbortController();
+      const stop = () => timeout.abort();
+      const timer = setTimeout(stop, 10000);
+      signal?.addEventListener('abort', stop);
+      try {
+        const res = await fetch(url, {
+          signal: timeout.signal, cache: 'no-store',
+          ...(body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {})
+        });
+        const data = await res.json().catch(() => null);
+        if (timeout.signal.aborted) throw cancelled;
+        return {ok: res.ok && data?.ok === true, code: res.status, data};
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
+      }
+    }
+
+    async function setPlugin(id, next) {
+      if (switching || !isAuthenticated) return;
+      switching = true;
+      settingsVersion++;
+      pause(true);
+      updateSwitch();
+      try {
+        const r = await request(`/api/plugins/${encodeURIComponent(id)}/toggle`, {enabled: next});
+        if (!r.ok || r.data.enabled !== next) throw cancelled;
+        pluginEnabledMap[id] = next;
+        showToast(`${id === AUTO ? '剪贴板自动同步' : '剪贴板桥接'}已${next ? '开启' : '关闭'}`);
+      } catch (_) {
+        pluginEnabledMap[id] = undefined;
+        feedback('开关状态未确认，已暂停。请在插件设置中重新确认');
+      } finally {
+        switching = false;
+        settingsVersion++;
+        updateSwitch();
+        renderQuickDock();
+        if (enabled()) resume();
+      }
+    }
+    const toggle = () => setPlugin(AUTO, pluginEnabledMap[AUTO] !== true);
+
+    // Only one transaction at a time. A retired socket, blur, dialog or switch change
+    // invalidates both the active transaction and any paste queued behind it.
+    function enqueue(automatic, work) {
+      const ticket = generation;
+      const valid = () => ticket === generation && (automatic ? active() : bridge() && opened() && !region.blocked());
+      const check = () => { if (!valid()) throw cancelled; };
+      const api = async (query, body) => {
+        check();
+        const {ok, code, data} = await request('/api/clipboard' + query, body, controller.signal);
+        check();
+        if (code === 401 || code === 403 || (automatic && data?.auto_sync === false)) {
+          settingsVersion++;
+          pause(true);
+          if (code === 401 || data?.bridge === false || (code === 403 && !data?.bridge)) pluginEnabledMap[BRIDGE] = false;
+          if (data?.auto_sync === false) pluginEnabledMap[AUTO] = false;
+          updateSwitch();
+          renderQuickDock();
+          feedback(code === 401 ? '请重新登录后再同步' : '剪贴板共享已暂停，请检查插件设置');
+          throw cancelled;
+        }
+        if (!ok || (body && data.synced_os !== true)) {
+          if (code === 409) full = true;
+          throw data?.error || '剪贴板操作未确认，请重试';
+        }
+        if (automatic && (data.auto_sync !== true || !Number.isSafeInteger(data.seq) || !data.epoch)) {
+          throw '无法确认共享状态，请检查服务版本';
+        }
+        return data;
+      };
+      queued++;
+      queue = queue.then(async () => {
+        try {
+          check();
+          controller = new AbortController();
+          await work(api, check);
+        } catch (error) {
+          if (valid()) feedback(typeof error === 'string' ? error : '剪贴板请求失败，未确认同步');
+        } finally {
+          controller = null;
+          queued--;
+        }
+      });
+      return queue;
+    }
+
+    // A browser permission prompt can outlive a connection. Retire a blocked read
+    // without replaying the result when the user returns to another screen.
+    async function readLocal(signal) {
+      let timer, cancel;
+      const stop = new Promise((_, reject) => {
+        cancel = () => reject(cancelled);
+        signal.addEventListener('abort', cancel);
+        timer = setTimeout(() => reject({name: 'TimeoutError'}), 10000);
+      });
+      try {
+        return await Promise.race([navigator.clipboard.readText(), stop]);
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
+      }
+    }
+
+    // Compare values, not wall clocks. Browser text APIs can convert CRLF on Windows.
+    // Preserve the original bytes on the wire, including empty strings and whitespace.
+    const same = (a, b) => a === b || a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
+    async function reconcile(api, check, paste) {
+      const prior = baseline;
+      const query = full || !prior ? '?since=0' : `?since=${prior.seq}&epoch=${encodeURIComponent(prior.epoch)}`;
+      const r = await api(query);
+      check();
+      if (prior && prior.epoch === r.epoch && r.seq < prior.seq) throw '远端版本已过期';
+      const remote = r.changed === false && prior?.epoch === r.epoch && prior.seq === r.seq ? prior.remote : r.text;
+      if (typeof remote !== 'string') throw '无法读取远端文本';
+      let local = paste?.text;
+      if (typeof local !== 'string') {
+        try {
+          local = await readLocal(controller.signal);
+        } catch (error) {
+          check();
+          // An outstanding read prompt must not be reopened on every poll.
+          readBlocked = permissionDenied(error) || error?.name === 'TimeoutError';
+          throw readBlocked ? '无法读取本地剪贴板，请使用手动粘贴' : '读取本地剪贴板失败，将重试';
+        }
+      }
+      check();
+      if (typeof local !== 'string') throw '无法读取本地文本';
+      if (paste && !paste.current()) throw '输入目标变化，粘贴已取消';
+      const snapshot = {local, remote, epoch: r.epoch, seq: r.seq};
+      full = false;
+      if (same(local, remote)) {
+        baseline = snapshot;
+      } else {
+        const localChanged = prior && !same(local, prior.local);
+        const remoteChanged = prior && !same(remote, prior.remote);
+        if (!paste && (!prior || (!localChanged && !remoteChanged))) {
+          // No ordering information at first contact: don't clobber either clipboard.
+          baseline = snapshot;
+          feedback('两端内容不同，下次复制后同步，或手动选择方向');
+          return;
+        }
+        if (localChanged && remoteChanged) throw '两端都有新内容，请在剪贴板中手动选择方向';
+        if (remoteChanged) {
+          if (writeBlocked) throw '本地写入受限，请手动复制远端文本';
+          try {
+            await navigator.clipboard.writeText(remote);
+          } catch (error) {
+            check();
+            // A transient failure (including timeout) leaves the baseline intact.
+            // Reconcile fresh values on the next poll instead of replaying this text.
+            writeBlocked = permissionDenied(error) || !navigator.clipboard?.writeText;
+            throw writeBlocked ? '本地写入受限，请手动复制远端文本' : '写入本地剪贴板失败，将重试';
+          }
+          check();
+          baseline = {...snapshot, local: remote};
+        } else {
+          const saved = await api('', {text: local, automatic: true, type_into_focus: false,
+            base: {epoch: r.epoch, seq: r.seq}});
+          check();
+          if (saved.epoch !== r.epoch || saved.seq < r.seq) throw '远端版本变化，写入未确认';
+          baseline = {local, remote: local, epoch: saved.epoch, seq: saved.seq};
+        }
+      }
+      if (paste && !paste.current()) throw '输入目标变化，粘贴已取消';
+      feedback();
+      if (paste) paste.send();
+    }
+
+    function tick() {
+      if (!active() || queued || readBlocked) return;
+      if (!navigator.clipboard?.readText) {
+        feedback('浏览器不支持自动读取，请打开剪贴板手动传输');
+        return;
+      }
+      return enqueue(true, reconcile);
+    }
+    function resume() {
+      full = true;
+      readBlocked = writeBlocked = false;
+      return tick();
+    }
+    setInterval(tick, 900);
+    window.addEventListener('blur', () => { intercepted.clear(); pause(); });
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', () => document.hidden ? pause() : resume());
+
+    // Hold V (or Shift+Insert), not the modifier keyups. Recreate any released
+    // modifiers only for the tap, through the existing remote key mapping path.
+    function pasteChord(e, text) {
+      const socket = ws, destination = target;
+      const after = [];
+      barrier = after;
+      const current = () => socket === ws && destination === target && document.activeElement === canvas;
+      const send = () => {
+        const missing = [['Control',17,e.ctrlKey], ['Meta',91,e.metaKey], ['Shift',16,e.shiftKey]]
+          .filter(([key,,wanted]) => wanted && !heldKeys.has(key));
+        const key = ([key,code], pressed) => socket.send(JSON.stringify({type:'key', key, code, pressed}));
+        for (const mod of missing) key(mod, true);
+        sendKeyTap(e.key, e.keyCode || (e.code === 'Insert' ? 45 : 86));
+        for (const mod of missing.reverse()) key(mod, false);
+        // In particular, Enter typed immediately after paste must not run first.
+        for (const [name, code, pressed] of after) {
+          if (pressed) heldKeys.set(name, code); else heldKeys.delete(name);
+          key([name, code], pressed);
+        }
+      };
+      return enqueue(true, (api, check) => reconcile(api, check, {text, current, send}))
+        .finally(() => { if (barrier === after) barrier = null; });
+    }
+    function cancelPaste() {
+      target++;
+      barrier = null;
+    }
+    function keyDown(e) {
+      const shortcut = !e.altKey && (((e.ctrlKey || e.metaKey) && e.code === 'KeyV') ||
+        (e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'Insert'));
+      if (barrier && !shortcut && active() && e.key !== 'Escape') {
+        e.preventDefault();
+        if (barrier.length >= 128) {
+          cancelPaste();
+          feedback('粘贴等待时间过长，已取消后续按键');
+          return true;
+        }
+        barrier.push([e.key, e.keyCode || 0, true]);
+        return true;
+      }
+      if (!shortcut || !active()) {
+        // A capture dialog may have consumed the previous shortcut's keyup.
+        intercepted.delete(e.code);
+        cancelPaste();
+        return false;
+      }
+      intercepted.add(e.code);
+      if (!navigator.clipboard?.readText || readBlocked) {
+        // Let a native paste event supply text if the browser permits it.
+        feedback('自动读取受限，若无法粘贴请打开剪贴板');
+        return true;
+      }
+      e.preventDefault();
+      if (!e.repeat) pasteChord(e);
+      return true;
+    }
+    function keyUp(e) {
+      if (intercepted.delete(e.code)) return true;
+      if (!barrier || heldKeys.has(e.key)) return false;
+      barrier.push([e.key, e.keyCode || 0, false]);
+      return true;
+    }
+    canvas.addEventListener('pointerdown', cancelPaste);
+    canvas.addEventListener('blur', cancelPaste);
+    canvas.addEventListener('paste', e => {
+      if (!active() || !e.clipboardData?.types.includes('text/plain')) return;
+      e.preventDefault();
+      pasteChord({key:'v', code:'KeyV', ctrlKey:true}, e.clipboardData.getData('text/plain'));
+    });
+
+    // Manual operations are explicit, bridge-only and isolated from the automatic cursor.
+    function open() {
+      pause();
+      releaseAllInputs();
+      updateSwitch();
+      modal.classList.add('open');
+      area.focus();
+    }
+    function close() {
+      pause();
+      modal.classList.remove('open');
+      area.value = '';
+      draft++;
+      feedback();
+      canvas.focus();
+      resume();
+    }
+    function manual(work) {
+      if (!bridge()) return feedback('请先确认剪贴板桥接已开启');
+      return enqueue(false, work);
+    }
+    area.oninput = () => { draft++; };
+    byId('btn-clip-pull').onclick = () => {
+      const before = draft;
+      return manual(async (api, check) => {
+        const r = await api('');
+        check();
+        if (before !== draft) return;
+        if (typeof r.text !== 'string') throw '远端未返回文本';
+        area.value = r.text;
+        feedback('已读取远端文本，点击复制写入本地');
+      });
+    };
+    byId('btn-clip-copy').onclick = () => {
+      const text = area.value;
+      return manual(async (_, check) => {
+        try { await navigator.clipboard.writeText(text); }
+        catch (_) {
+          check();
+          area.focus();
+          area.select();
+          throw '浏览器未确认写入，请使用系统复制';
+        }
+        check();
+        feedback('已复制到本地');
+      });
+    };
+    function submit(type) {
+      const text = area.value;
+      if (type && !text) return feedback('请先输入文本');
+      return manual(async (api, check) => {
+        await api('', {text, type_into_focus: type});
+        check();
+        feedback(type ? '剪贴板已写入，已发送输入请求' : '已确认写入远端剪贴板');
+      });
+    }
+    byId('btn-clip-push').onclick = () => submit(false);
+    byId('btn-clip-type').onclick = () => submit(true);
+    toggleBtn.onclick = toggle;
+    modal.onclick = byId('btn-clip-close').onclick = close;
+    help.onclick = byId('btn-clip-mob').onclick = open;
+    return {open, close, pause, resume, keyDown, keyUp, enabled,
+      toggle, setPlugin, applyPlugin, isSetting, version: () => settingsVersion};
+  })();
 
   // Top Bar & Side Panel Controls
   function setPanelOpen(open) {
@@ -2468,11 +3803,39 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   document.getElementById('btn-close-panel').onclick = () => setPanelOpen(false);
   document.getElementById('backdrop').onclick = () => setPanelOpen(false);
 
-  document.getElementById('btn-zen').onclick = () => document.body.classList.add('zen');
-  document.getElementById('zen-pill').onclick = () => document.body.classList.remove('zen');
+  let fsBarTimer = null;
+  function syncFullscreenState() {
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    document.body.classList.toggle('is-fullscreen', isFs);
+    if (!isFs) document.body.classList.remove('fs-bar-open');
+    setTimeout(syncViewport, 60);
+  }
+  document.addEventListener('fullscreenchange', syncFullscreenState);
+  document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+
+  document.getElementById('btn-zen').onclick = () => {
+    document.body.classList.remove('fs-bar-open');
+    document.body.classList.add('zen');
+  };
+  document.getElementById('zen-pill').onclick = () => {
+    if (document.body.classList.contains('zen')) {
+      document.body.classList.remove('zen');
+    } else if (document.body.classList.contains('is-fullscreen')) {
+      document.body.classList.add('fs-bar-open');
+      if (fsBarTimer) clearTimeout(fsBarTimer);
+      fsBarTimer = setTimeout(() => document.body.classList.remove('fs-bar-open'), 4500);
+    }
+  };
   document.getElementById('btn-fs').onclick = () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen();
-    else document.exitFullscreen();
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!isFs) {
+      const el = document.documentElement;
+      if (el.requestFullscreen) el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
   };
 
   for (const b of document.querySelectorAll('.tab-btn')) {
@@ -2514,6 +3877,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     document.getElementById('dx-state').textContent = stRes.dx_mouse_ready ? 'dx-mouse 就绪' : '仅 VLM';
     monitors = monRes.monitors || [];
     if (!monitors.some(x => x.monitor.id === currentMon) && monitors.length > 0) {
+      region.invalidate('显示器变化');
       currentMon = monitors[0].monitor.id;
     }
     renderHudMonitors();
@@ -2589,6 +3953,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     'capture.lossless_snapshot': '原画无损截屏',
     'privacy.physical_curtain': '物理防窥暗屏',
     'window.remote_screen_cage': '弹窗锁定当前屏',
+    'clipboard.auto_sync': '共享剪贴板',
     'input.macos_ime_switcher': '跨端中英切换',
     'input.clipboard_bridge': '双向剪贴板',
     'wasm.cursor_foveated_roi': '光标焦点无损',
@@ -2645,7 +4010,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
         body: file
       }).then(r => r.json());
       if (res.ok && res.file) {
-        showToast(`已存至远端: ${res.file.name} (路径已复制)`);
+        showToast(`已存至远端: ${res.file.name} (${res.copied_path ? '路径已复制' : '未确认路径复制'})`);
       } else {
         showToast(res.error || '上传失败');
       }
@@ -2688,6 +4053,7 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   }
 
   document.getElementById('btn-snap-png').onclick = triggerSnapshotDownload;
+  document.getElementById('btn-region').onclick = region.open;
 
   const filePicker = document.getElementById('file-picker');
   document.getElementById('btn-pick-file').onclick = () => filePicker.click();
@@ -2718,6 +4084,15 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       active: () => !!pluginEnabledMap['window.remote_screen_cage'],
       icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
       run: () => togglePluginById('window.remote_screen_cage', '已开启：新弹窗将自动锁定在当前查看的屏幕', '已关闭弹窗锁定当前屏')
+    },
+    {
+      id: 'clip_sync',
+      name: '共享剪贴板',
+      pluginId: 'clipboard.auto_sync',
+      label: () => clipSync.enabled() ? '共剪' : '停剪',
+      active: clipSync.enabled,
+      icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>',
+      run: clipSync.toggle
     },
     {
       id: 'ime',
@@ -2760,16 +4135,16 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       label: () => '剪贴',
       active: () => false,
       icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>',
-      run: openClipboard
+      run: clipSync.open
     },
     {
       id: 'snapshot',
-      name: '无损截屏',
+      name: '区域截图与录制 / 原画全屏',
       pluginId: 'capture.lossless_snapshot',
       label: () => '截屏',
       active: () => false,
       icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>',
-      run: triggerSnapshotDownload
+      run: region.open
     },
     {
       id: 'alt_tab',
@@ -2799,8 +4174,8 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     {
       id: 'touch_mode',
       name: '触控模式',
-      label: () => (trackpadMode ? '触板' : '直触'),
-      active: () => trackpadMode,
+      label: () => (touchMode === 'joystick' ? '摇杆' : (touchMode === 'trackpad' ? '触板' : '直触')),
+      active: () => touchMode !== 'direct',
       icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3l15 7.5-6.5 2L10 19z"/></svg>',
       run: toggleTouchTrackpadMode
     },
@@ -2848,14 +4223,18 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   }
 
   let quickDockPrefs = {
-    items: ['win_mgr', 'win_cage', 'ime', 'curtain', 'show_desktop', 'clipboard', 'snapshot'],
+    items: ['win_mgr', 'win_cage', 'clip_sync', 'ime', 'curtain', 'show_desktop', 'clipboard', 'snapshot'],
+    pinned_apps: [],
     collapsed: false,
     y_ratio: 0.5
   };
 
   try {
     const cached = JSON.parse(localStorage.getItem('omnidesk_quick_dock') || 'null');
-    if (cached && Array.isArray(cached.items)) quickDockPrefs = cached;
+    if (cached && Array.isArray(cached.items)) {
+      quickDockPrefs = { pinned_apps: [], ...cached };
+      if (!Array.isArray(quickDockPrefs.pinned_apps)) quickDockPrefs.pinned_apps = [];
+    }
   } catch (_) {}
 
   const quickDockEl = document.getElementById('quick-dock');
@@ -2867,15 +4246,14 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 
   function applyQuickDockPosition() {
     const ratio = Math.max(0.15, Math.min(0.85, quickDockPrefs.y_ratio || 0.5));
-    quickDockEl.style.top = `${Math.round(ratio * 100)}%`;
-    qdPickerEl.style.top = `${Math.round(ratio * 100)}%`;
-    quickDockEl.classList.toggle('collapsed', !!quickDockPrefs.collapsed);
-    const foldIco = document.getElementById('qd-fold-ico');
-    if (foldIco) {
-      foldIco.innerHTML = quickDockPrefs.collapsed
-        ? '<path d="m15 18-6-6 6-6"/>'
-        : '<path d="m9 18 6-6-6-6"/>';
-    }
+    const y = `${ratio * 100}dvh`;
+    quickDockEl.style.setProperty('--qd-y', y);
+    qdPickerEl.style.setProperty('--qd-y', y);
+    const collapsed = !!quickDockPrefs.collapsed;
+    quickDockEl.classList.toggle('collapsed', collapsed);
+    qdFoldBtn.setAttribute('aria-expanded', String(!collapsed));
+    qdFoldBtn.title = collapsed ? '展开快捷悬浮栏' : '收起快捷悬浮栏';
+    qdFoldBtn.querySelector('span').textContent = collapsed ? '展开' : '收起';
   }
 
   async function persistQuickDockPrefs() {
@@ -2897,12 +4275,87 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       quickDockPrefs.items.push(itemId);
     }
     renderQuickDock();
-    renderQuickPicker();
+    updateQuickPickerPins();
     if (document.body.classList.contains('panel-open')) refreshPlugins();
     persistQuickDockPrefs();
   }
 
+  const APP_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4', '#ef4444'];
+  function appBadgeColor(key) {
+    let h = 0;
+    const s = String(key || 'a');
+    for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return APP_COLORS[Math.abs(h) % APP_COLORS.length];
+  }
+
+  function shortAppLabel(appClass, title) {
+    const c = (appClass || '').toLowerCase();
+    if (c.includes('wechat') || c.includes('weixin')) return '微信';
+    if (c.includes('microsoft-edge')) return 'Edge';
+    if (c.includes('google-chrome') || c.includes('chromium')) return 'Chrome';
+    if (c.includes('opencode')) return 'OpenCode';
+    if (c.includes('antigravity')) return 'AGY';
+    if (c.includes('chatgpt')) return 'GPT';
+    if (c === 'code' || c.includes('vscode')) return 'Code';
+    if (c.includes('clash')) return 'Clash';
+    if (c.includes('nautilus') || c.includes('files')) return '文件';
+    if (c.includes('terminal') || c.includes('alacritty') || c.includes('kitty')) return '终端';
+    if (c.includes('vlc')) return 'VLC';
+    if (c.includes('deskflow')) return 'Deskflow';
+    if (c.includes('cursor')) return 'Cursor';
+    if (c.includes('blender')) return 'Blender';
+    const raw = (appClass || title || 'App').replace(/^org\.gnome\./i, '').split(/[.\s_-]+/)[0];
+    return raw.slice(0, 5) || 'App';
+  }
+
+  function togglePinnedApp(appClass, label, titleHint = '') {
+    if (!appClass) return;
+    if (!Array.isArray(quickDockPrefs.pinned_apps)) quickDockPrefs.pinned_apps = [];
+    const key = appClass.toLowerCase();
+    const idx = quickDockPrefs.pinned_apps.findIndex((a) => (a.app_class || '').toLowerCase() === key);
+    if (idx >= 0) {
+      quickDockPrefs.pinned_apps.splice(idx, 1);
+      showToast(`已取消固定：${label}`);
+    } else {
+      quickDockPrefs.pinned_apps.push({
+        id: key,
+        label: label || shortAppLabel(appClass, ''),
+        app_class: appClass,
+        title_hint: titleHint || ''
+      });
+      showToast(`已固定到右侧：${label}（点击自动切屏）`);
+    }
+    renderQuickDock();
+    updateQuickPickerPins();
+    persistQuickDockPrefs();
+  }
+
+  async function switchToPinnedApp(app) {
+    try {
+      const r = await fetch('/api/windows/switch-app', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          app_class: app.app_class,
+          title_hint: app.title_hint || ''
+        })
+      }).then(x => x.json());
+      if (r && r.ok) {
+        if (typeof r.monitor_id === 'number' && r.monitor_id !== currentMon) {
+          connectStream(r.monitor_id);
+        }
+        showToast(`已切至 ${app.label}（${r.monitor_name || '#' + r.monitor_id}）`);
+        canvas.focus();
+      } else {
+        showToast((r && r.error) || `未找到 ${app.label}`);
+      }
+    } catch (_) {
+      showToast('切换应用失败');
+    }
+  }
+
   function renderQuickDock() {
+    const scroll = qdItemsEl.scrollTop;
     applyQuickDockPosition();
     qdItemsEl.innerHTML = '';
     for (const id of quickDockPrefs.items) {
@@ -2910,65 +4363,143 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
       if (!spec) continue;
       const btn = document.createElement('button');
       btn.className = 'qbtn' + (spec.active() ? ' active' : '');
-      btn.title = spec.name;
+      btn.dataset.item = id;
+      btn.title = id === 'alt_tab' ? `${spec.name} (Alt+Tab)` : spec.name;
+      btn.setAttribute('aria-label', btn.title);
       btn.innerHTML = `${spec.icon}<span class="qbtn-lbl">${spec.label()}</span>`;
       btn.onclick = () => spec.run();
       qdItemsEl.appendChild(btn);
+    }
+    const apps = quickDockPrefs.pinned_apps || [];
+    if (apps.length) {
+      const sep = document.createElement('div');
+      sep.className = 'qd-sep';
+      qdItemsEl.appendChild(sep);
+      for (const app of apps) {
+        const btn = document.createElement('button');
+        btn.className = 'qbtn app-pin';
+        btn.title = `${app.label}（点击自动切屏并置顶 · 右键取消固定）`;
+        btn.setAttribute('aria-label', btn.title);
+        const ch = (app.label || app.app_class || '?').trim()[0] || '?';
+        const bg = appBadgeColor(app.app_class || app.label);
+        btn.innerHTML = `<span class="app-badge" style="background:${bg};">${escapeHtml(ch)}</span><span class="qbtn-lbl">${escapeHtml((app.label || '').slice(0, 4))}</span>`;
+        btn.onclick = () => switchToPinnedApp(app);
+        btn.oncontextmenu = (ev) => {
+          ev.preventDefault();
+          togglePinnedApp(app.app_class, app.label);
+        };
+        qdItemsEl.appendChild(btn);
+      }
+    }
+    qdItemsEl.scrollTop = scroll;
+  }
+
+  // Reflect pin changes without rebuilding the menu or reloading the app list.
+  function updateQuickPickerPins() {
+    if (!qdPickerEl.classList.contains('open')) return;
+    for (const btn of qdPickerEl.querySelectorAll('button')) {
+      const pinned = btn.dataset.item
+        ? quickDockPrefs.items.includes(btn.dataset.item)
+        : quickDockPrefs.pinned_apps.some(a => (a.app_class || '').toLowerCase() === btn.dataset.app);
+      btn.classList.toggle('pinned', pinned);
+      btn.setAttribute('aria-pressed', String(pinned));
+      btn.lastElementChild.textContent = pinned ? '✓' : '+';
+    }
+  }
+
+  async function renderQuickPickerApps() {
+    const box = document.getElementById('qd-apps-list');
+    if (!box) return;
+    box.innerHTML = '<div class="sub" style="padding:4px 2px;">加载运行中的应用...</div>';
+    try {
+      const r = await fetch('/api/windows').then(x => x.json());
+      const mons = Object.fromEntries((r.monitors || []).map(m => [m.id, m.name]));
+      const seen = new Map();
+      for (const w of (r.windows || [])) {
+        const k = (w.app_class || '').toLowerCase();
+        if (!k || seen.has(k)) continue;
+        seen.set(k, {
+          app_class: w.app_class,
+          label: shortAppLabel(w.app_class, w.title),
+          mon: mons[w.monitor_id] || `#${w.monitor_id}`
+        });
+      }
+      box.innerHTML = '';
+      if (!seen.size) {
+        box.innerHTML = '<div class="sub" style="padding:4px 2px;">暂无运行中应用</div>';
+        return;
+      }
+      for (const [k, item] of seen.entries()) {
+        const b = document.createElement('button');
+        b.className = 'qd-app-opt';
+        b.dataset.app = k;
+        b.innerHTML = `<span>${escapeHtml(item.label)}</span><span class="sub-mon">${escapeHtml(item.mon)}</span><span aria-hidden="true"></span>`;
+        b.onclick = (e) => {
+          e.stopPropagation();
+          togglePinnedApp(item.app_class, item.label);
+        };
+        box.appendChild(b);
+      }
+      updateQuickPickerPins();
+    } catch (_) {
+      box.innerHTML = '<div class="sub" style="padding:4px 2px;">读取失败</div>';
     }
   }
 
   function renderQuickPicker() {
     qdGridEl.innerHTML = '';
     for (const spec of QUICK_CATALOG) {
-      const pinned = quickDockPrefs.items.includes(spec.id);
       const b = document.createElement('button');
-      b.className = 'qd-opt' + (pinned ? ' pinned' : '');
-      b.innerHTML = `<span>${spec.name}</span><span>${pinned ? '✓' : '+'}</span>`;
+      b.className = 'qd-opt';
+      b.dataset.item = spec.id;
+      b.innerHTML = `<span>${spec.name}</span><span aria-hidden="true"></span>`;
       b.onclick = (e) => {
         e.stopPropagation();
         toggleQuickItemPinned(spec.id);
       };
       qdGridEl.appendChild(b);
     }
+    updateQuickPickerPins();
+    renderQuickPickerApps();
   }
 
-  qdEditBtn.onclick = (e) => {
-    e.stopPropagation();
-    const open = !qdPickerEl.classList.contains('open');
+  function setQuickPickerOpen(open) {
     qdPickerEl.classList.toggle('open', open);
     qdEditBtn.classList.toggle('active', open);
+    qdEditBtn.setAttribute('aria-expanded', String(open));
     if (open) renderQuickPicker();
-  };
+  }
+
+  qdEditBtn.onclick = () => setQuickPickerOpen(!qdPickerEl.classList.contains('open'));
 
   qdFoldBtn.onclick = (e) => {
     e.stopPropagation();
     quickDockPrefs.collapsed = !quickDockPrefs.collapsed;
-    if (quickDockPrefs.collapsed) {
-      qdPickerEl.classList.remove('open');
-      qdEditBtn.classList.remove('active');
-    }
+    if (quickDockPrefs.collapsed) setQuickPickerOpen(false);
     applyQuickDockPosition();
     persistQuickDockPrefs();
   };
 
   window.addEventListener('pointerdown', (e) => {
-    if (qdPickerEl.classList.contains('open') && !qdPickerEl.contains(e.target) && e.target !== qdEditBtn) {
-      qdPickerEl.classList.remove('open');
-      qdEditBtn.classList.remove('active');
+    if (qdPickerEl.classList.contains('open') && !qdPickerEl.contains(e.target) && !qdEditBtn.contains(e.target)) {
+      setQuickPickerOpen(false);
     }
   });
 
   // Vertical Y-drag along right edge via `#qd-grip`
   const qdGrip = document.getElementById('qd-grip');
   let gripDragId = null;
+  let gripOffset = 0;
   qdGrip.addEventListener('pointerdown', (e) => {
     gripDragId = e.pointerId;
+    const rect = quickDockEl.getBoundingClientRect();
+    gripOffset = rect.top + rect.height / 2 - e.clientY;
     qdGrip.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
   qdGrip.addEventListener('pointermove', (e) => {
     if (e.pointerId !== gripDragId) return;
-    quickDockPrefs.y_ratio = Math.max(0.15, Math.min(0.85, e.clientY / Math.max(1, window.innerHeight)));
+    quickDockPrefs.y_ratio = Math.max(0.15, Math.min(0.85, (e.clientY + gripOffset) / Math.max(1, window.innerHeight)));
     applyQuickDockPosition();
   });
   qdGrip.addEventListener('pointerup', (e) => {
@@ -3005,20 +4536,22 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
   });
 
   async function syncPluginStateMap() {
+    const version = clipSync.version();
     try {
       const res = await fetch('/api/plugins').then(r => r.json());
-      for (const p of res.plugins || []) pluginEnabledMap[p.id] = !!p.enabled;
+      for (const p of res.plugins || []) clipSync.applyPlugin(p, version);
       renderQuickDock();
     } catch (_) {}
   }
 
   async function refreshPlugins() {
+    const version = clipSync.version();
     refreshTransferredFiles();
     const res = await fetch('/api/plugins').then(r => r.json());
     const wrap = document.getElementById('plugin-list');
     wrap.innerHTML = '';
     for (const p of res.plugins || []) {
-      pluginEnabledMap[p.id] = !!p.enabled;
+      clipSync.applyPlugin(p, version);
       const qid = PLUGIN_TO_QUICK_ID[p.id];
       const isPinned = qid ? quickDockPrefs.items.includes(qid) : false;
       const row = document.createElement('div');
@@ -3035,6 +4568,11 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
         row.querySelector('.pin-chip').onclick = () => toggleQuickItemPinned(qid);
       }
       row.querySelector('input').onchange = async (ev) => {
+        if (clipSync.isSetting(p.id)) {
+          await clipSync.setPlugin(p.id, ev.target.checked);
+          ev.target.checked = !!pluginEnabledMap[p.id];
+          return;
+        }
         pluginEnabledMap[p.id] = ev.target.checked;
         renderQuickDock();
         await fetch(`/api/plugins/${encodeURIComponent(p.id)}/toggle`, {
@@ -3260,7 +4798,8 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
     try {
       const qRes = await fetch('/api/plugins/quick-dock').then(r => r.json());
       if (qRes && qRes.ok && qRes.prefs && Array.isArray(qRes.prefs.items)) {
-        quickDockPrefs = qRes.prefs;
+        quickDockPrefs = { pinned_apps: [], ...qRes.prefs };
+        if (!Array.isArray(quickDockPrefs.pinned_apps)) quickDockPrefs.pinned_apps = [];
       }
     } catch (_) {}
     await Promise.all([refreshTopology(), refreshImeStatus(), syncPluginStateMap()]);
@@ -3280,4 +4819,5 @@ pub const STUDIO_HTML: &str = r###"<!DOCTYPE html>
 </script>
 </body>
 </html>
-"###;
+"###
+);

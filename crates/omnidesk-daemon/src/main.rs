@@ -1,6 +1,8 @@
 mod bench;
 mod capture_scheduler;
+mod clipboard;
 mod ime_plugin;
+mod move_timing;
 mod practical_plugins;
 mod server;
 mod web_ui;

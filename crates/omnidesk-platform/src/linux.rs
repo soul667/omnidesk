@@ -176,7 +176,7 @@ pub struct LinuxPlatform {
     cached_cursor_packed: AtomicU64,
     cached_cursor_ms: AtomicU64,
     keysym_to_keycode: HashMap<u32, u8>,
-    scratch_unicode_kc: u8,
+    scratch_unicode_kcs: Vec<u8>,
 }
 
 impl LinuxPlatform {
@@ -188,8 +188,8 @@ impl LinuxPlatform {
         // Verify MIT-SHM & XTest extensions
         let _ = conn.shm_query_version()?.reply()?;
         let _ = conn.xtest_get_version(2, 1)?.reply()?;
-        let (keysym_to_keycode, scratch_unicode_kc) =
-            build_keysym_map(&conn).unwrap_or_else(|_| (HashMap::new(), 247));
+        let (keysym_to_keycode, scratch_unicode_kcs) =
+            build_keysym_map(&conn).unwrap_or_else(|_| (HashMap::new(), vec![247]));
 
         let platform = Arc::new(Self {
             ctrl_conn: Mutex::new((conn, root)),
@@ -201,7 +201,7 @@ impl LinuxPlatform {
             cached_cursor_packed: AtomicU64::new(0),
             cached_cursor_ms: AtomicU64::new(0),
             keysym_to_keycode,
-            scratch_unicode_kc,
+            scratch_unicode_kcs,
         });
 
         // Pre-warm dedicated MIT-SHM workers for all physical monitors so parallel capture has 0 cold-start!
@@ -520,7 +520,11 @@ impl InputInjectorBackend for LinuxPlatform {
             }
             InputEvent::Text { text } => {
                 let shift_kc = self.keysym_to_keycode.get(&0xFFE1).copied().unwrap_or(50);
+                let mut scratch_idx = 0usize;
                 for ch in text.chars() {
+                    if ch == '\r' {
+                        continue;
+                    }
                     let (ks, need_shift) = char_to_keysym(ch);
                     if let Some(&kc) = self.keysym_to_keycode.get(&ks) {
                         if need_shift {
@@ -531,18 +535,21 @@ impl InputInjectorBackend for LinuxPlatform {
                         if need_shift {
                             conn.xtest_fake_input(3, shift_kc, 0, root, 0, 0, 0)?;
                         }
+                        conn.flush()?;
                     } else if (ch as u32) >= 0x80 {
-                        // Full Unicode / CJK Chinese direct X11 KeySym injection (0x01000000 | codepoint)
+                        // Full Unicode / CJK Chinese direct X11 KeySym injection (0x01000000 | codepoint).
+                        // Rotate through unused keycodes and sync/flush per character so X11 clients
+                        // process MappingNotify before the scratch keycode is remapped again.
+                        let kc = self.scratch_unicode_kcs[scratch_idx % self.scratch_unicode_kcs.len()];
+                        scratch_idx = scratch_idx.wrapping_add(1);
                         let unicode_ks = 0x0100_0000 | (ch as u32);
-                        conn.change_keyboard_mapping(
-                            1,
-                            self.scratch_unicode_kc,
-                            1,
-                            &[unicode_ks],
-                        )?;
+                        conn.change_keyboard_mapping(1, kc, 1, &[unicode_ks])?;
+                        conn.flush()?;
                         let _ = conn.get_input_focus()?.reply();
-                        conn.xtest_fake_input(2, self.scratch_unicode_kc, 0, root, 0, 0, 0)?;
-                        conn.xtest_fake_input(3, self.scratch_unicode_kc, 0, root, 0, 0, 0)?;
+                        conn.xtest_fake_input(2, kc, 0, root, 0, 0, 0)?;
+                        conn.xtest_fake_input(3, kc, 0, root, 0, 0, 0)?;
+                        conn.flush()?;
+                        std::thread::sleep(std::time::Duration::from_millis(6));
                     }
                 }
                 conn.flush()?;
@@ -552,7 +559,7 @@ impl InputInjectorBackend for LinuxPlatform {
     }
 }
 
-fn build_keysym_map(conn: &RustConnection) -> Result<(HashMap<u32, u8>, u8)> {
+fn build_keysym_map(conn: &RustConnection) -> Result<(HashMap<u32, u8>, Vec<u8>)> {
     let setup = conn.setup();
     let min_kc = setup.min_keycode;
     let max_kc = setup.max_keycode;
@@ -560,14 +567,14 @@ fn build_keysym_map(conn: &RustConnection) -> Result<(HashMap<u32, u8>, u8)> {
     let reply = conn.get_keyboard_mapping(min_kc, count)?.reply()?;
     let per = reply.keysyms_per_keycode as usize;
     let mut map = HashMap::new();
-    let mut scratch_kc = max_kc.saturating_sub(1);
+    let mut scratch_kcs = Vec::new();
     if per == 0 {
-        return Ok((map, scratch_kc));
+        return Ok((map, vec![max_kc.saturating_sub(1)]));
     }
     for (idx, chunk) in reply.keysyms.chunks(per).enumerate() {
         let kc = min_kc.saturating_add(idx as u8);
         if chunk.iter().all(|&ks| ks == 0) && kc >= 200 {
-            scratch_kc = kc;
+            scratch_kcs.push(kc);
         }
         for &ks in chunk.iter().take(2) {
             if ks != 0 {
@@ -575,7 +582,10 @@ fn build_keysym_map(conn: &RustConnection) -> Result<(HashMap<u32, u8>, u8)> {
             }
         }
     }
-    Ok((map, scratch_kc))
+    if scratch_kcs.is_empty() {
+        scratch_kcs.push(max_kc.saturating_sub(1));
+    }
+    Ok((map, scratch_kcs))
 }
 
 fn resolve_x11_keycode(key: &str, raw_code: u32, map: &HashMap<u32, u8>) -> Option<u8> {
