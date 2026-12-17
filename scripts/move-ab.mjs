@@ -1,5 +1,6 @@
 // Run with node scripts/move-ab.mjs. No daemon, browser profile, devices or sockets.
 import assert from 'node:assert/strict';
+import streamCurtain from './stream-curtain.cjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -10,7 +11,7 @@ function part(start, end) {
   return src.slice(i, j);
 }
 // Use the production input, decode, ACK, trace and present functions, not a reimplementation.
-const make = new Function('params','ws','ctx','requestAnimationFrame','cancelAnimationFrame', `
+const make = new Function('params','ws','ctx','requestAnimationFrame','cancelAnimationFrame','curtain', `
   const window = {}, currentMon = 1, keys = {}, updateVirtualCursorDom = () => {};
   const canvas = {width:128, height:64, addEventListener:(k,f)=>keys[k]=f};
   const region = {blocked:()=>false, invalidate(){}, present(){}};
@@ -39,9 +40,10 @@ function setup(fast, trace=true) {
   const params=new URLSearchParams();
   if(fast) params.set('fastMove','1');
   if(trace) params.set('moveTiming','1');
+  const curtain=streamCurtain(src);
   const client=make(params,ws,ctx,
-    f=>{raf.set(++next,f);return next},id=>raf.delete(id));
-  return {...client,ws,sent,canvas,tick(){const callbacks=raf;raf=new Map();for(const f of callbacks.values())f()}};
+    f=>{raf.set(++next,f);return next},id=>raf.delete(id),curtain);
+  return {...client,ws,sent,canvas,curtain,tick(){const callbacks=raf;raf=new Map();for(const f of callbacks.values())f()}};
 }
 
 // Keyframe followed by alternating 64x64 solid deltas. RGB encodes a mock input marker.
@@ -72,6 +74,7 @@ async function correctness(fast){
   assert(c.sent.every(v=>v.type||v.byteLength===16));
   c.sendButton(1,true);c.keys.keydown(ev);c.sendMove(6,6);c.sendMove(7,7);
   c.ws.readyState=3;c.close();const count=c.sent.length;
+  if(c.curtain) assert.deepEqual(c.curtain.calls,['disconnect']);
   assert.deepEqual(c.state(),[0,0,false]);
   c.ws.readyState=1;
   await delay(30);c.tick();assert.equal(c.sent.length,count);assert.deepEqual(c.state(),[0,0,false]);

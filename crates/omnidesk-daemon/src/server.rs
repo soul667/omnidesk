@@ -2,6 +2,7 @@ use crate::capture_scheduler::MonitorCaptureScheduler;
 use crate::clipboard::{Clipboard, Failure, Revision, System};
 use crate::ime_plugin::{ImeSwitchMode, ImeSwitcherPlugin};
 use crate::practical_plugins::{
+    curtain::{Curtain, ID as CURTAIN_ID},
     resolve_config_file_path, resolve_default_plugin_dir, PracticalPluginsHub, QuickDockPrefs,
 };
 use crate::web_ui::STUDIO_HTML;
@@ -87,6 +88,7 @@ pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Resul
             delete(api_delete_virtual_monitor),
         )
         .route("/api/plugins", get(api_list_plugins))
+        .route("/api/plugins/curtain/status", get(api_curtain_status))
         .route("/api/plugins/:id/toggle", post(api_toggle_plugin))
         .route("/api/plugins/:id/config", post(api_config_plugin))
         .route("/api/plugins/snapshot/:monitor_id", get(api_plugin_snapshot))
@@ -631,6 +633,35 @@ async fn api_list_plugins(State(st): State<AppState>) -> Json<Value> {
     Json(json!({ "plugins": st.kernel.list_plugins() }))
 }
 
+async fn api_curtain_status(State(st): State<AppState>) -> Json<Value> {
+    Json(st.practical.curtain.status().await)
+}
+
+// Run to completion even when the HTTP client goes away mid-command.
+pub(crate) fn curtain_job(
+    curtain: Arc<Curtain>,
+    kernel: Arc<OmniKernel>,
+    scheduler: Arc<MonitorCaptureScheduler>,
+    request: Option<bool>,
+) -> tokio::task::JoinHandle<Value> {
+    tokio::spawn(async move {
+        curtain.sync(request, || {
+            (scheduler.total_active_viewers() > 0, kernel.monitors())
+        }).await
+    })
+}
+
+async fn sync_curtain(st: &AppState, request: Option<bool>) -> Value {
+    curtain_job(
+        st.practical.curtain.clone(),
+        st.kernel.clone(),
+        st.scheduler.clone(),
+        request,
+    )
+    .await
+    .unwrap_or_else(|_| json!({"id": CURTAIN_ID, "ok": false, "error": "unverified"}))
+}
+
 #[derive(Deserialize)]
 struct ToggleReq {
     enabled: bool,
@@ -641,13 +672,11 @@ async fn api_toggle_plugin(
     Path(id): Path<String>,
     Json(req): Json<ToggleReq>,
 ) -> Json<Value> {
+    if id == CURTAIN_ID {
+        return Json(sync_curtain(&st, Some(req.enabled)).await);
+    }
     let ok = st.kernel.set_plugin_enabled(&id, req.enabled);
-    if id == "privacy.physical_curtain" {
-        st.practical.sync_physical_curtain(
-            &st.kernel.monitors(),
-            st.scheduler.total_active_viewers() > 0,
-        );
-    } else if id == "window.remote_screen_cage" {
+    if id == "window.remote_screen_cage" {
         st.practical.reset_window_cage_baseline();
     }
     Json(json!({ "ok": ok, "id": id, "enabled": req.enabled }))
@@ -1134,7 +1163,7 @@ async fn handle_monitor_ws(
     let _online_guard = st.security.mark_stream_active(peer_ip, &ua);
     let viewer_guard = st.scheduler.acquire_viewer(monitor_id);
     st.practical.set_active_remote_monitor(Some(monitor_id));
-    st.practical.sync_physical_curtain(&st.kernel.monitors(), true);
+    sync_curtain(&st, None).await;
     let mut rx = st.kernel.subscribe_monitor(monitor_id);
 
     let mut current_profile = initial_profile;
@@ -1417,10 +1446,7 @@ async fn handle_monitor_ws(
         .iter()
         .find_map(|(&mid, &cnt)| (cnt > 0).then_some(mid));
     st.practical.set_active_remote_monitor(fallback_mon);
-    st.practical.sync_physical_curtain(
-        &st.kernel.monitors(),
-        st.scheduler.total_active_viewers() > 0,
-    );
+    sync_curtain(&st, None).await;
 }
 
 pub fn build_app_state(
@@ -1496,6 +1522,14 @@ pub fn build_app_state(
 
     let ai_bridge = AiBridgeClient::new();
     let mcp_ctx = McpServiceContext {
+        curtain_toggle: {
+            let curtain = practical.curtain.clone();
+            let kernel = kernel.clone();
+            let scheduler = scheduler.clone();
+            Arc::new(move |on| {
+                curtain_job(curtain.clone(), kernel.clone(), scheduler.clone(), Some(on))
+            })
+        },
         kernel: kernel.clone(),
         capture: platform.capture.clone(),
         virtual_display: platform.virtual_display.clone(),

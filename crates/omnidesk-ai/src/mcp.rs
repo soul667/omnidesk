@@ -12,6 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[derive(Clone)]
 pub struct McpServiceContext {
+    pub curtain_toggle: Arc<dyn Fn(bool) -> tokio::task::JoinHandle<Value> + Send + Sync>,
     pub kernel: Arc<OmniKernel>,
     pub capture: Arc<dyn CaptureBackend>,
     pub virtual_display: Arc<dyn VirtualDisplayBackend>,
@@ -334,6 +335,10 @@ impl McpServiceContext {
                             .and_then(|v| v.as_str())
                             .ok_or_else(|| anyhow!("missing 'plugin_id'"))?;
                         let enabled = op == "enable";
+                        if plugin_id == "privacy.physical_curtain" {
+                            let result = (self.curtain_toggle)(enabled).await?;
+                            return Ok(mcp_text(result.to_string()));
+                        }
                         let ok = self.kernel.set_plugin_enabled(plugin_id, enabled);
                         Ok(mcp_text(
                             json!({ "ok": ok, "plugin_id": plugin_id, "enabled": enabled })

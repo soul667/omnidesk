@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const streamCurtain = require('./stream-curtain.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, '../crates/omnidesk-daemon/src', file), 'utf8');
 // Mirror the viewer's concat! so the parser sees the complete capture and Studio script.
 const html = Array.from(read('web_ui.rs').matchAll(/r###"(.*?)"###|include_str!\("([^"]+)"\)/gs),
@@ -89,6 +90,7 @@ function setup(opts = {}) {
   const recordKey = data => { s.keys.push(data); if (data.pressed) s.events.push('key:'+data.key); };
   let tick;
   const ctx = {canvas, window, document, navigator:{clipboard}, fetch, setTimeout, clearTimeout, AbortController, fastMove:false,
+    curtain:streamCurtain(script),
     createRegionCapture({releaseInput}) {
       return {blocked:()=>!!s.captureModal, invalidate:reason=>s.invalidations.push(reason),
         open(){ releaseInput(); s.captureModal=true; }, close(){ s.captureModal=false; }};
@@ -291,8 +293,13 @@ test('real stream lifecycle hooks retire the old transaction and reconcile on op
   const old=tick(); await turn(); ctx.connectStream(2); gate.resolve(); await old;
   assert.equal(s.local,'initial'); assert.equal(s.retiredFrame,17); hostCopy('second');
   ctx.ws.readyState=1; ctx.ws.onopen(); await turn(); assert.equal(s.local,'second');
+  if (ctx.curtain) assert.equal(ctx.curtain.label(),'暗屏');
   ctx.ws.close(); clearTimeout(ctx.reconnectTimer);
   assert.equal(s.invalidations.length,2);
+  if (ctx.curtain) {
+    assert.deepEqual(ctx.curtain.calls, ['disconnect','refresh','GET /api/plugins/curtain/status','disconnect']);
+    assert.equal(ctx.curtain.label(),'待核');
+  }
   const before=s.events.length; await tick(); assert.equal(s.events.length,before);
 });
 

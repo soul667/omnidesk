@@ -1,3 +1,5 @@
+#[path = "curtain.rs"]
+pub mod curtain;
 use anyhow::{anyhow, Result};
 use omnidesk_core::{
     InputEvent, InputInjectorBackend, MonitorInfo, OmniKernel, PluginKind, PluginTelemetryNode,
@@ -25,7 +27,7 @@ pub struct TransferredFileItem {
 /// 2. `display.eco_idle_vrr` — Adaptive VRR Eco-Idle frame rate throttle (drops idle desktop polling to 15Hz, <1ms burst to 60/120Hz on input).
 /// 3. `transfer.file_drop_portal` — Drag-and-drop direct file upload/download to user's Downloads/OmniDesk folder (`scrcpy` / RustDesk style).
 /// 4. `input.system_chord_guard` — Dispatches OS system chords (`Alt+Tab`, `Super`, `Ctrl+Alt+T`, `Ctrl+Shift+Esc`) that browsers hijack locally.
-/// 5. `privacy.physical_curtain` — Blanks/dims physical lab monitors via RandR hardware LUT while keeping remote capture 100% full-brightness (Parsec Privacy Mode).
+/// 5. `privacy.physical_curtain` — Dims X11 outputs and verifies RandR brightness, not panel luminance.
 /// 6. `capture.lossless_snapshot` — Direct raw framebuffer 4:4:4 lossless PNG snapshot exporter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedAppItem {
@@ -77,14 +79,13 @@ pub struct PracticalPluginsHub {
     pub eco_idle_vrr: Arc<PluginTelemetryNode>,
     pub file_drop: Arc<PluginTelemetryNode>,
     pub chord_guard: Arc<PluginTelemetryNode>,
-    pub physical_curtain: Arc<PluginTelemetryNode>,
+    pub curtain: Arc<curtain::Curtain>,
     pub lossless_snapshot: Arc<PluginTelemetryNode>,
     pub window_cage: Arc<PluginTelemetryNode>,
     pub clipboard_auto_sync: Arc<PluginTelemetryNode>,
     pub drop_dir: PathBuf,
     prefs_path: PathBuf,
     quick_dock: RwLock<QuickDockPrefs>,
-    curtain_applied: AtomicBool,
     active_remote_monitor: AtomicU32,
     cage_baseline_reset: AtomicBool,
     last_caged_title: RwLock<Option<String>>,
@@ -146,10 +147,10 @@ impl PracticalPluginsHub {
         kernel.register_telemetry_node(lossless_snapshot.clone());
 
         let physical_curtain = PluginTelemetryNode::new(
-            "privacy.physical_curtain",
-            "物理防窥黑屏",
+            curtain::ID,
+            "物理防窥暗屏",
             PluginKind::VirtualDisplay,
-            "Blanks physical monitor hardware LUT to 0.0 black while keeping remote stream at 100% brightness; auto-restores on disconnect",
+            "Requests X11 output dimming during viewing; enabled is a policy, not proof of physical blackout. Checks RandR brightness after changes.",
             false,
             json!({ "dim_brightness": 0.0 }),
         );
@@ -186,14 +187,13 @@ impl PracticalPluginsHub {
             eco_idle_vrr,
             file_drop,
             chord_guard,
-            physical_curtain,
+            curtain: Arc::new(curtain::Curtain::new(physical_curtain)),
             lossless_snapshot,
             window_cage,
             clipboard_auto_sync,
             drop_dir,
             prefs_path,
             quick_dock: RwLock::new(initial_prefs),
-            curtain_applied: AtomicBool::new(false),
             active_remote_monitor: AtomicU32::new(u32::MAX),
             cage_baseline_reset: AtomicBool::new(true),
             last_caged_title: RwLock::new(None),
@@ -309,39 +309,6 @@ impl PracticalPluginsHub {
                 }
             }
         });
-    }
-
-    /// Synchronizes physical monitor hardware brightness with `privacy.physical_curtain` state & active viewer count.
-    pub fn sync_physical_curtain(&self, monitors: &[MonitorInfo], has_active_viewers: bool) {
-        let want_curtain =
-            has_active_viewers && self.physical_curtain.enabled.load(Ordering::Relaxed);
-        let was_applied = self.curtain_applied.load(Ordering::Relaxed);
-        if want_curtain == was_applied {
-            return;
-        }
-        let t0 = Instant::now();
-        let target_brightness = if want_curtain { "0.0" } else { "1.0" };
-        let names: Vec<String> = monitors
-            .iter()
-            .filter(|m| !m.is_virtual && m.id < 100)
-            .map(|m| m.name.clone())
-            .collect();
-
-        if cfg!(target_os = "linux") && !names.is_empty() {
-            std::thread::spawn(move || {
-                let mut cmd = std::process::Command::new("xrandr");
-                for n in &names {
-                    cmd.arg("--output").arg(n).arg("--brightness").arg(target_brightness);
-                }
-                cmd.stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                let _ = cmd.status();
-            });
-        }
-        self.curtain_applied.store(want_curtain, Ordering::Relaxed);
-        self.physical_curtain
-            .record_ok(t0.elapsed().as_micros() as u64);
     }
 
     pub fn save_dropped_file(&self, raw_name: &str, bytes: &[u8]) -> Result<TransferredFileItem> {
