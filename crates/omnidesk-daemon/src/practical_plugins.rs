@@ -80,6 +80,7 @@ pub struct PracticalPluginsHub {
     pub physical_curtain: Arc<PluginTelemetryNode>,
     pub lossless_snapshot: Arc<PluginTelemetryNode>,
     pub window_cage: Arc<PluginTelemetryNode>,
+    pub layouts: Arc<crate::layout::Layouts>,
     pub clipboard_auto_sync: Arc<PluginTelemetryNode>,
     pub drop_dir: PathBuf,
     prefs_path: PathBuf,
@@ -189,6 +190,7 @@ impl PracticalPluginsHub {
             physical_curtain,
             lossless_snapshot,
             window_cage,
+            layouts: Default::default(),
             clipboard_auto_sync,
             drop_dir,
             prefs_path,
@@ -243,7 +245,7 @@ impl PracticalPluginsHub {
                 interval.tick().await;
                 let enabled = hub.window_cage.enabled.load(Ordering::Relaxed);
                 let target_mon_id = hub.active_remote_monitor.load(Ordering::Relaxed);
-                if !enabled || target_mon_id == u32::MAX {
+                if !enabled || target_mon_id == u32::MAX || hub.layouts.active() {
                     if seeded {
                         seen_ids.clear();
                         seeded = false;
@@ -278,8 +280,11 @@ impl PracticalPluginsHub {
                         let tmon = target_mon.clone();
                         let wid = win.id;
                         let title = win.title.clone();
+                        let owner = hub.clone();
                         let moved = tokio::task::spawn_blocking(move || {
-                            omnidesk_platform::move_window_to_monitor(wid, &tmon, true)
+                            owner.layouts.manual_move(|| {
+                                omnidesk_platform::move_window_to_monitor(wid, &tmon, true)
+                            })
                         })
                         .await;
                         if matches!(moved, Ok(Ok(()))) {

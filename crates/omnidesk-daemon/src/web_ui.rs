@@ -1442,6 +1442,62 @@ pub const STUDIO_HTML: &str = concat!(
     margin-left: auto;
     margin-right: 4px;
   }
+  /* Application rail. Reserve real canvas space; narrow screens use a drawer. */
+  #app-rail, #rail-open, #layout-dialog {
+    color: #efeff3; background: #141519; border: 1px solid #303239;
+    font-family: inherit; line-height: 1.4; border-radius: 14px;
+  }
+  #app-rail[hidden], #rail-open[hidden], #app-rail [hidden] { display: none; }
+  #app-rail {
+    position: fixed; z-index: 49; left: 8px; top: 46px; bottom: 8px; width: 174px;
+    padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    box-shadow: 0 8px 28px #0004; font-size: 13px; overflow: auto; touch-action: pan-y;
+  }
+  #app-rail > * { flex: none; }
+  #rail-open { position: fixed; left: 0; top: 45%; z-index: 49; padding: 14px 9px; writing-mode: vertical-rl; letter-spacing: .15em; cursor: pointer; border-radius: 0 10px 10px 0; }
+  #app-rail button, #layout-dialog button {
+    background: #22242a; color: inherit; border: 1px solid transparent; border-radius: 8px;
+    min-height: 36px; font: inherit; cursor: pointer; padding: 5px 8px;
+  }
+  :is(#app-rail,#layout-dialog) button:disabled { opacity: .5; cursor: default; }
+  :is(#app-rail,#layout-dialog) button:hover:enabled { background: #32353e; }
+  :is(#app-rail,#layout-dialog) button:focus-visible, #rail-open:focus-visible { outline: 2px solid #a7cdff; outline-offset: -2px; }
+  .rail-line { display: flex; align-items: center; gap: 4px; }
+  .rail-line > :first-child { flex: 1; }
+  #rail-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  #rail-modes button[aria-pressed=true], #layout-dialog #layout-confirm { opacity: 1; color: #101b2c; background: #a8d0ff; font-weight: 650; }
+  #rail-info { color: #c4c8d2; font-size: 12px; overflow-wrap: anywhere; }
+  #rail-info.warn, #app-rail #rail-forget, #rail-recovery-note, #layout-warning { color: #ffd09d; }
+  #app-rail #rail-restore { background: #23476e; font-weight: 600; }
+  #rail-apps { flex: 1 0 80px; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; touch-action: pan-y; padding: 6px 0; border-block: 1px solid #303239; }
+  #rail-apps button { width: 100%; display: flex; text-align: left; align-items: center; gap: 8px; min-height: 48px; background: transparent; padding: 6px; }
+  #rail-apps button:hover, #rail-apps [aria-expanded=true] { background: #25272f; }
+  #rail-apps [aria-current=true] { background: #263447; box-shadow: inset 3px 0 #a8d0ff; }
+  #rail-apps [aria-expanded]::after { content: ''; margin: 0 4px 3px auto; width: 6px; height: 6px; flex: none; border: solid #b1bbca; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  #rail-apps [aria-expanded=true]::after { transform: rotate(225deg); margin-top: 5px; }
+  #rail-apps .rail-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: white; font-weight: 650; flex: none; }
+  #rail-apps canvas.rail-icon { border-radius: 0; }
+  #rail-apps .rail-caption, #rail-apps small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #rail-apps small, #rail-overview small { color: #b1bbca; font-size: 11px; }
+  #rail-apps .rail-window { padding-left: 18px; min-height: 42px; border-left: 2px solid #444853; border-radius: 0 8px 8px 0; }
+  #rail-apps [draggable=true] { cursor: grab; }
+  #hud-monitors button.rail-target { box-shadow: inset 0 0 0 2px #94c9ff; }
+  #layout-dialog { position: fixed; margin: auto; width: min(390px, 92vw); max-height: 94dvh; overflow: auto; padding: 22px; font-size: 14px; }
+  #layout-dialog::backdrop { background: #000a; }
+  #layout-detail { margin: 12px 0 20px; color: #cacdd9; line-height: 1.7; }
+  #layout-warning { margin: -6px 0 18px; line-height: 1.6; }
+  #layout-dialog #layout-confirm:hover:enabled { background: #c6e0ff; }
+  #layout-dialog form { display: flex; gap: 10px; justify-content: flex-end; }
+  #layout-dialog button { min-height: 42px; padding: 8px 16px; }
+  @media(min-width: 901px) {
+    /* The settings panel animates padding. Offset the stage immediately so a
+       capture drag started on the first frame keeps its source pixel bounds. */
+    body.rail-shown:not(.zen):not(.is-fullscreen) #stage { left: 182px; }
+  }
+  @media(max-width: 900px), (max-height: 500px) {
+    #app-rail { width: min(252px, 80vw); top: 8px; z-index: 56; }
+    #app-rail button { min-height: 44px; }
+  }
 </style>
 </head>
 <body>
@@ -1569,6 +1625,27 @@ pub const STUDIO_HTML: &str = concat!(
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/></svg>
   </button>
 </header>
+
+<button id="rail-open" hidden aria-controls="app-rail" aria-keyshortcuts="Alt+Shift+D" title="应用栏 · Alt+Shift+D">应用</button>
+<aside id="app-rail" hidden aria-label="应用与窗口">
+  <div class="rail-line"><strong title="聚焦应用栏 · Alt+Shift+D">应用与窗口</strong><button id="rail-fold" aria-label="收起应用栏" title="收起 · Esc">‹</button></div>
+  <div id="rail-modes" role="group" aria-label="窗口模式">
+    <button id="rail-multi" aria-pressed="true" title="跟随所选窗口切屏">多屏</button>
+    <button id="rail-single" aria-pressed="false" title="收拢到当前屏幕" disabled>单屏</button>
+  </div>
+  <div id="rail-info" role="status">正在读取窗口…</div>
+  <button id="rail-restore" hidden>恢复原布局</button>
+  <small id="rail-recovery-note" hidden>请在停止或重启服务前恢复布局。服务退出后记录会丢失。</small>
+  <button id="rail-forget" hidden>放弃剩余记录…</button>
+  <div id="rail-apps" aria-label="运行中的应用"></div>
+  <button id="rail-overview">窗口总览　<small>Alt+W</small></button>
+  <div class="rail-line"><button id="rail-tools" aria-controls="qd-picker">工具与固定</button><button id="rail-refresh" aria-label="刷新应用" title="刷新应用">↻</button></div>
+</aside>
+<dialog id="layout-dialog" aria-labelledby="layout-title" aria-describedby="layout-detail">
+  <h3 id="layout-title"></h3><p id="layout-detail"></p>
+  <p id="layout-warning" hidden>原布局仅保存在内存中。请在停止或重启服务前先恢复布局。服务正常退出时会尝试恢复，但不保证成功；崩溃或强制结束会丢失恢复记录。</p>
+  <form method="dialog"><button value="cancel" autofocus>取消</button><button id="layout-confirm" value="ok">确认收拢</button></form>
+</dialog>
 
 <!-- Right-Side Customizable Floating Quick-Action Pod -->
 <aside id="quick-dock" aria-label="快捷悬浮栏">
@@ -2186,22 +2263,26 @@ pub const STUDIO_HTML: &str = concat!(
   });
 
   function renderHudMonitors() {
+    updateRailMode();
     const wrap = document.getElementById('hud-monitors');
-    if (wrap.children.length === monitors.length && monitors.length > 0) {
+    const signature = JSON.stringify(monitors.map(({monitor:m}) => [m.id,m.name,m.width,m.height]));
+    if (wrap.dataset.signature === signature) {
       monitors.forEach(({ monitor: m }, idx) => {
         const btn = wrap.children[idx];
         if (btn) btn.classList.toggle('active', m.id === currentMon);
       });
       return;
     }
+    wrap.dataset.signature = signature;
     wrap.innerHTML = '';
     for (const { monitor: m } of monitors) {
       const btn = document.createElement('button');
       btn.className = 'mbtn' + (m.id === currentMon ? ' active' : '');
       btn.dataset.monId = String(m.id);
-      btn.innerHTML = `<span class="m-full">${m.name}</span><span class="m-short">${m.id + 1}</span>`;
+      btn.innerHTML = `<span class="m-full">${escapeHtml(m.name)}</span><span class="m-short">${m.id + 1}</span>`;
       btn.title = `${m.name} (${m.width}×${m.height})`;
       btn.onclick = () => connectStream(m.id);
+      bindRailTarget(btn, m);
       wrap.appendChild(btn);
     }
   }
@@ -2216,7 +2297,15 @@ pub const STUDIO_HTML: &str = concat!(
     if (traceMoves) { moveTimes.clear(); frameTimes.clear(); pendingSeq = null; }
   }
 
+  // Keep the owning view and screen selection across stream reconnects.
+  let railLayout = {mode:'multi'};
+  let viewId = '';
   function connectStream(monId) {
+    if (railLayout.mode === 'single' && railLayout.owner && monId !== railLayout.monitor_id) {
+      showToast('请先恢复原布局，再切换屏幕');
+      monId = railLayout.monitor_id;
+      if (ws && ws.readyState < 2 && currentMon === monId) return;
+    }
     endStreamInputs();
     region.invalidate('切换画面');
     if (rafPresentId) cancelAnimationFrame(rafPresentId);
@@ -2240,7 +2329,7 @@ pub const STUDIO_HTML: &str = concat!(
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const qMode = qualityTier === 2 ? 'lossless' : (qualityTier === 3 ? 'lowbw' : 'adaptive');
     const timingQuery = traceMoves ? '&moveTiming=1' : '';
-    const sock = new WebSocket(`${proto}//${location.host}/ws/stream/${monId}?quality=${qMode}${timingQuery}`);
+    const sock = new WebSocket(`${proto}//${location.host}/ws/stream/${monId}?quality=${qMode}${timingQuery}&view=${encodeURIComponent(viewId)}`);
     sock.binaryType = 'arraybuffer';
     ws = sock;
 
@@ -2527,6 +2616,23 @@ pub const STUDIO_HTML: &str = concat!(
   });
 
   window.addEventListener('keydown', (e) => {
+    if (layoutDialog.open) return;
+    if (isAuthenticated && !winModal.classList.contains('open') && e.altKey && e.shiftKey && e.code === 'KeyD') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) showRail(!rail.contains(document.activeElement));
+      return;
+    }
+    if (rail.contains(e.target) && e.key === 'Escape') {
+      e.preventDefault();
+      if (expandedApp) {
+        const key = expandedApp;
+        expandedApp = null;
+        drawApps();
+        [...railApps.children].find(b => b.dataset.group === key)?.focus();
+      } else showRail(false);
+      return;
+    }
     if (e.key === 'Escape') {
       const qdp = document.getElementById('qd-picker');
       if (qdp && qdp.classList.contains('open')) {
@@ -2906,6 +3012,8 @@ pub const STUDIO_HTML: &str = concat!(
     const on = !!pluginEnabledMap['window.remote_screen_cage'];
     btnWmCage.classList.toggle('on', on);
     btnWmCage.setAttribute('aria-pressed', String(on));
+    btnWmCage.disabled = railLayout.mode !== 'multi';
+    btnWmCage.title = btnWmCage.disabled ? '布局恢复前暂停弹窗跟随' : '开启后，远端新弹窗会自动移至当前查看的屏幕';
   }
 
   function escapeHtml(s) {
@@ -2940,6 +3048,7 @@ pub const STUDIO_HTML: &str = concat!(
   }
 
   function setWmStatus(message = wmState.monitors.length > 1 ? '拖到目标屏幕或点「···」移动' : '点「···」固定或关闭窗口', kind = '') {
+    if (!kind && railLayout.mode !== 'multi') message = '恢复原布局后可跨屏移动和跟随弹窗';
     wmStatus.textContent = message;
     wmStatus.title = message;
     wmStatus.dataset.kind = kind;
@@ -3023,7 +3132,7 @@ pub const STUDIO_HTML: &str = concat!(
     trigger.setAttribute('aria-expanded', 'true');
     const pinned = (quickDockPrefs.pinned_apps || []).some(a => a.app_class?.toLowerCase() === w.app_class?.toLowerCase());
     const details = [w.app_class, `${w.width}×${w.height}`, w.is_maximized && '最大化', w.is_dialog && '弹窗', w.is_minimized && '最小化'];
-    const destinations = mons.filter(m => m.id !== mon.id);
+    const destinations = railLayout.mode === 'multi' ? mons.filter(m => m.id !== mon.id) : [];
     wmActions.innerHTML = `
       <div class="wm-action-head">
         <div class="wm-details">${escapeHtml(w.title || w.app_class || '未命名窗口')}
@@ -3124,9 +3233,10 @@ pub const STUDIO_HTML: &str = concat!(
       if (e.pointerType === 'mouse' && !e.buttons && wmActions.hidden && !wmDragWindow &&
           !document.activeElement.matches('.wm-op:focus-visible')) chooseWmRow(row);
     };
-    row.draggable = mons.length > 1;
+    row.draggable = railLayout.mode === 'multi' && mons.length > 1;
+    if (railLayout.mode !== 'multi') more.title = '固定或关闭';
     row.ondragstart = e => {
-      if (wmRefresh.disabled || !wmActions.hidden) { e.preventDefault(); return; }
+      if (!row.draggable || wmRefresh.disabled || !wmActions.hidden) { e.preventDefault(); return; }
       wmDragWindow = w;
       e.dataTransfer.setData('text/plain', String(w.id));
       e.dataTransfer.effectAllowed = 'move';
@@ -3144,6 +3254,8 @@ pub const STUDIO_HTML: &str = concat!(
     clearWmDrag();
     closeWmActions(false);
     const mons = [...wmState.monitors].sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    const multi = railLayout.mode === 'multi';
+    wmScreens.setAttribute('aria-label', multi ? '按屏幕筛选，或将窗口拖到目标屏幕' : '按屏幕筛选');
     if (!mons.some(m => m.id === wmScope)) wmScope = null;
     const scroll = wmGrid.scrollTop;
     const selected = wmChosen?.dataset.winId;
@@ -3172,6 +3284,8 @@ pub const STUDIO_HTML: &str = concat!(
           <button class="wm-view" aria-label="查看屏幕 ${escapeHtml(mon.name)}">查看屏幕 ${wmIcon('M6 18 18 6M6 6h12v12')}</button>
         </div>
         <div class="wm-empty"><strong>此屏幕暂无窗口</strong><span>在全部窗口中，将窗口拖到此屏幕。</span><button>查看全部窗口</button></div>`;
+      group.querySelector('.wm-empty span').hidden = !multi;
+      group.querySelector('.wm-view').disabled = !current && railLayout.mode === 'single' && railLayout.owner;
       group.querySelector('.wm-empty button').onclick = () => {
         wmScreens.firstElementChild.focus();
         wmScreens.firstElementChild.click();
@@ -3183,7 +3297,7 @@ pub const STUDIO_HTML: &str = concat!(
       for (const el of [screen, group]) {
         el.dataset.monId = String(mon.id);
         el.style.setProperty('--screen-color', wmColors[i % wmColors.length]);
-        makeWmTarget(el, mon);
+        if (multi) makeWmTarget(el, mon);
       }
       for (const w of wmState.windows) {
         if (w.monitor_id === mon.id) group.appendChild(createWmRow(w, mon, mons));
@@ -3208,13 +3322,14 @@ pub const STUDIO_HTML: &str = concat!(
   async function refreshWindowManager(revision = ++wmRevision) {
     if (!wmRefresh.disabled) setWmStatus('正在刷新窗口列表…', 'busy');
     try {
-      const r = await fetch('/api/windows').then(x => x.json());
+      const r = await readRailWindows();
       if (revision !== wmRevision) return false;
       if (!r?.ok) {
         setWmStatus(`刷新失败：${r?.error || '请重试'}`, 'error');
         return false;
       }
       wmState = { ...r, monitors: r.monitors || [], windows: r.windows || [] };
+      acceptRailData(wmState);
       pluginEnabledMap['window.remote_screen_cage'] = !!r.cage_enabled;
       renderQuickDock();
       renderWindowManager();
@@ -3230,7 +3345,7 @@ pub const STUDIO_HTML: &str = concat!(
     const busy = winId != null;
     wmRefresh.disabled = busy;
     for (const row of wmGrid.querySelectorAll('.wm-win')) {
-      row.draggable = !busy && wmState.monitors.length > 1;
+      row.draggable = !busy && railLayout.mode === 'multi' && wmState.monitors.length > 1;
       row.setAttribute('aria-busy', String(busy && row.dataset.winId === String(winId)));
     }
     wmGrid.querySelectorAll('.wm-op').forEach(control => { control.disabled = busy; });
@@ -3238,6 +3353,7 @@ pub const STUDIO_HTML: &str = concat!(
 
   async function runWindowAction(w, action, target) {
     if (wmRefresh.disabled) return;
+    if (action === 'move' && railLayout.mode !== 'multi') return;
     const revision = ++wmRevision;
     const trigger = document.activeElement;
     const scope = wmScope;
@@ -3806,6 +3922,7 @@ pub const STUDIO_HTML: &str = concat!(
   let fsBarTimer = null;
   function syncFullscreenState() {
     const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    if (isFs) showRail(false, false);
     document.body.classList.toggle('is-fullscreen', isFs);
     if (!isFs) document.body.classList.remove('fs-bar-open');
     setTimeout(syncViewport, 60);
@@ -3814,6 +3931,7 @@ pub const STUDIO_HTML: &str = concat!(
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
 
   document.getElementById('btn-zen').onclick = () => {
+    showRail(false, false);
     document.body.classList.remove('fs-bar-open');
     document.body.classList.add('zen');
   };
@@ -4288,7 +4406,7 @@ pub const STUDIO_HTML: &str = concat!(
     return APP_COLORS[Math.abs(h) % APP_COLORS.length];
   }
 
-  function shortAppLabel(appClass, title) {
+  function shortAppLabel(appClass, title, full = false) {
     const c = (appClass || '').toLowerCase();
     if (c.includes('wechat') || c.includes('weixin')) return '微信';
     if (c.includes('microsoft-edge')) return 'Edge';
@@ -4304,8 +4422,8 @@ pub const STUDIO_HTML: &str = concat!(
     if (c.includes('deskflow')) return 'Deskflow';
     if (c.includes('cursor')) return 'Cursor';
     if (c.includes('blender')) return 'Blender';
-    const raw = (appClass || title || 'App').replace(/^org\.gnome\./i, '').split(/[.\s_-]+/)[0];
-    return raw.slice(0, 5) || 'App';
+    const raw = (appClass || title || 'App').replace(/^org\.gnome\./i, '');
+    return (full ? raw : raw.split(/[.\s_-]+/)[0].slice(0, 5)) || 'App';
   }
 
   function togglePinnedApp(appClass, label, titleHint = '') {
@@ -4326,6 +4444,7 @@ pub const STUDIO_HTML: &str = concat!(
       showToast(`已固定到右侧：${label}（点击自动切屏）`);
     }
     renderQuickDock();
+    drawApps();
     updateQuickPickerPins();
     persistQuickDockPrefs();
   }
@@ -4508,6 +4627,350 @@ pub const STUDIO_HTML: &str = concat!(
     try { qdGrip.releasePointerCapture(e.pointerId); } catch (_) {}
     persistQuickDockPrefs();
   });
+
+  // Running apps are independent of the optional pinned shortcuts in the tools pod.
+  const rail = document.getElementById('app-rail');
+  const railApps = document.getElementById('rail-apps');
+  const railInfo = document.getElementById('rail-info');
+  const railOpen = document.getElementById('rail-open');
+  const railSingle = document.getElementById('rail-single');
+  const railMulti = document.getElementById('rail-multi');
+  const railRestore = document.getElementById('rail-restore');
+  const railForget = document.getElementById('rail-forget');
+  const layoutDialog = document.getElementById('layout-dialog');
+  const compactRail = matchMedia('(max-width: 900px), (max-height: 500px)');
+  viewId = (() => {
+    const fresh = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    try {
+      const key = 'omnidesk_view';
+      // New tabs may inherit an opener's sessionStorage. Only a reload of
+      // this document should reclaim an existing single-screen session.
+      const old = sessionStorage.getItem(key);
+      if (old && performance.getEntriesByType('navigation')[0]?.type === 'reload') return old;
+      sessionStorage.setItem(key, fresh);
+      return fresh;
+    } catch (_) { return fresh; }
+  })();
+  let railData = { windows: [], monitors: [] };
+  let railDrag = null, expandedApp = null, appSignature = '', railBusy = false;
+  let railRevision = 0, railReading = false, proposedLayout = null;
+  const readRailWindows = () => fetch('/api/windows', {
+    headers: {'X-OmniDesk-View': viewId}, cache: 'no-store'
+  }).then(r => r.json());
+
+  function showRail(open, focus = true) {
+    rail.hidden = !open;
+    railOpen.hidden = open;
+    document.body.classList.toggle('rail-shown', open);
+    if (open) {
+      if (focus) {
+        releaseAllInputs();
+        (railApps.querySelector('[aria-current=true]') || railApps.firstElementChild || document.getElementById('rail-overview')).focus();
+        refreshRail();
+      }
+    } else if (focus) canvas.focus();
+  }
+  railOpen.onclick = () => showRail(true);
+  document.getElementById('rail-fold').onclick = () => showRail(false);
+  document.getElementById('rail-refresh').onclick = () => refreshRail();
+  document.getElementById('rail-overview').onclick = openWindowManager;
+  document.getElementById('rail-tools').onclick = () => {
+    if (compactRail.matches) showRail(false, false);
+    if (quickDockPrefs.collapsed) qdFoldBtn.click();
+    setQuickPickerOpen(true);
+    qdPickerEl.querySelector('button')?.focus();
+  };
+  compactRail.addEventListener('change', () => {
+    if (isAuthenticated && compactRail.matches) showRail(false, false);
+  });
+  railApps.addEventListener('keydown', e => {
+    if (!['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
+    const items = [...railApps.querySelectorAll('button')];
+    const offset = e.key === 'ArrowDown' ? 1 : -1;
+    e.preventDefault();
+    items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
+      (items.indexOf(e.target) + offset + items.length) % items.length]?.focus();
+  });
+
+  function railMessage(text, warn = false) {
+    if (railInfo.textContent !== text) railInfo.textContent = text;
+    railInfo.classList.toggle('warn', warn);
+  }
+
+  function canGather(m) {
+    return m && !m.is_virtual && m.name !== 'X11-ROOT-0' && m.width > 16 && m.height > 16;
+  }
+
+  function updateRailMode() {
+    const {mode, owner, failed, target, recovery_lost: lost} = railLayout;
+    const multi = mode === 'multi', pending = mode === 'pending';
+    const mon = railData.monitors.find(m => m.id === currentMon);
+    railSingle.setAttribute('aria-pressed', String(mode === 'single'));
+    railMulti.setAttribute('aria-pressed', String(multi));
+    railSingle.disabled = railBusy || !multi || !railData.layout_supported || !canGather(mon);
+    railMulti.disabled = railBusy || multi || !owner || !!lost;
+    railRestore.hidden = multi || !!lost;
+    const note = document.getElementById('rail-recovery-note');
+    note.hidden = multi;
+    note.textContent = lost ? '请手动检查窗口位置。重新连接不会恢复原记录。' : railLayout.guarded
+      ? '停止前请先恢复。保护进程或 X11 连接丢失后无法恢复。'
+      : '请在停止或重启服务前恢复布局。服务退出后记录会丢失。';
+    railRestore.disabled = railBusy || !owner || !!lost;
+    railRestore.textContent = pending ? '重试恢复原布局' : '恢复原布局';
+    railForget.hidden = !pending || !owner;
+    railForget.disabled = railBusy;
+    railOpen.textContent = lost ? '无法恢复' : multi ? '应用' : pending ? '待恢复' : '单屏 · 应用';
+    railApps.inert = railBusy;
+    if (railBusy) railMessage('正在处理，请稍候…');
+    else if (lost) railMessage('恢复进程或 X11 连接已中断，无法安全恢复。', true);
+    else if (!multi && !owner) railMessage('其他视图正在管理布局', true);
+    else if (pending) railMessage(`${failed} 个窗口待恢复。请接回 ${railLayout.remaining_screens?.join('、') || '原屏幕'} 或检查窗口后重试。`, true);
+    else if (!multi) railMessage(`${target} · ${failed ? `${failed} 个窗口未收拢` : '新窗口自动收拢'}`, !!failed);
+    else if (!railData.layout_supported) railMessage(railData.monitors.length ? '单屏收拢需要 Linux X11' : '正在读取窗口…');
+    else if (!canGather(mon)) railMessage('请切到物理屏幕再收拢');
+    else railMessage('点击切屏 · 拖至顶部屏幕');
+  }
+
+  function acceptRailData(data) {
+    railData = data;
+    railLayout = data.layout || {mode:'multi'};
+    if (railLayout.mode === 'single' && railLayout.owner && currentMon !== railLayout.monitor_id) {
+      if (ws) connectStream(railLayout.monitor_id);
+      else currentMon = railLayout.monitor_id;
+    }
+    updateRailMode();
+    drawApps();
+  }
+
+  async function refreshRail() {
+    if (railReading || railBusy || railDrag || layoutDialog.open || region.blocked()) return;
+    railReading = true;
+    const revision = ++railRevision;
+    try {
+      const data = await readRailWindows();
+      if (revision !== railRevision || railDrag || winModal.classList.contains('open') || layoutDialog.open || region.blocked()) return;
+      if (!data.ok && data.layout?.recovery_lost) {
+        acceptRailData(data);
+        return;
+      }
+      if (!data.ok) throw Error(data.error);
+      acceptRailData(data);
+      if (isAuthenticated && data.monitors.length) {
+        const old = monitors.map(x => x.monitor);
+        if (JSON.stringify(old) !== JSON.stringify(data.monitors)) {
+          monitors = data.monitors.map(monitor => ({monitor}));
+          renderHudMonitors();
+          if (document.body.classList.contains('panel-open')) renderDisplayPane();
+        }
+        if (ws && !(railLayout.mode === 'single' && railLayout.owner) && !monitors.some(x => x.monitor.id === currentMon)) {
+          connectStream(monitors[0].monitor.id);
+        }
+      }
+    } catch (_) {
+      if (revision === railRevision) {
+        railSingle.disabled = true;
+        if (!railLayout.recovery_lost) railMessage('窗口读取失败 · 请刷新', true);
+      }
+    } finally { railReading = false; }
+  }
+  setInterval(() => {
+    if (isAuthenticated && !document.hidden && !winModal.classList.contains('open')) refreshRail();
+  }, 2500);
+
+  function requestLayout(action) {
+    if (railBusy || layoutDialog.open) return;
+    const mon = railData.monitors.find(m => m.id === currentMon);
+    const gathering = action === 'gather';
+    if (gathering && !canGather(mon)) return;
+    proposedLayout = gathering ? {action, monitor_id: mon.id, name: mon.name} : {action};
+    const sources = new Set(railData.monitors.filter(canGather).map(m => m.id));
+    const count = railData.windows.filter(w => sources.has(w.monitor_id) && w.monitor_id !== currentMon).length;
+    document.getElementById('layout-title').textContent = gathering ? `收拢到 ${mon.name}？` : '放弃未恢复的布局？';
+    document.getElementById('layout-detail').textContent = gathering
+      ? `将移动其他物理屏幕上的 ${count} 个窗口，并收拢新窗口。这会影响远端所有使用者。检测到断开 15 秒后将自动尝试恢复。`
+      : '保留当前窗口位置并删除剩余恢复记录。此操作不可撤销。';
+    const warning = document.getElementById('layout-warning');
+    warning.hidden = !gathering;
+    if (gathering) warning.textContent = '原布局仅保存在内存中。请在停止或重启服务前先恢复布局。服务正常退出时会尝试恢复，但不保证成功；' + (railLayout.guarded
+      ? '仅主进程退出时，保护进程会尝试恢复未改动的收拢窗口。保护进程被强制结束会丢失恢复记录。X11 连接中断后无法恢复。'
+      : '崩溃或强制结束会丢失恢复记录。');
+    layoutDialog.setAttribute('aria-describedby', gathering ? 'layout-detail layout-warning' : 'layout-detail');
+    document.getElementById('layout-confirm').textContent = gathering ? '确认收拢' : '放弃记录';
+    layoutDialog.returnValue = '';
+    releaseAllInputs();
+    layoutDialog.showModal();
+  }
+  layoutDialog.onclose = () => {
+    if (layoutDialog.returnValue === 'ok') changeLayout(proposedLayout);
+    proposedLayout = null;
+  };
+  railSingle.onclick = () => requestLayout('gather');
+  railForget.onclick = () => requestLayout('forget');
+  railRestore.onclick = railMulti.onclick = () => changeLayout({action:'restore'});
+
+  async function changeLayout(body) {
+    if (railBusy) return;
+    if (body.action === 'gather' && body.monitor_id !== currentMon) return showToast('屏幕已变更，请重新确认');
+    railBusy = true;
+    ++railRevision;
+    updateRailMode();
+    try {
+      const result = await fetch('/api/windows/layout', {
+        method:'POST', headers:{'Content-Type':'application/json', 'X-OmniDesk-View':viewId}, body:JSON.stringify(body)
+      }).then(r => r.json());
+      if (!result.ok) throw Error(result.error || '布局操作失败');
+      railLayout = result.layout;
+      showToast(railLayout.mode === 'pending' ? '部分窗口待恢复' : railLayout.mode === 'single'
+        ? `已进入单屏 · ${railLayout.target}` : body.action === 'forget' ? '已放弃剩余记录' : '已恢复多屏布局');
+    } catch (error) { showToast(error.message || '请刷新检查布局'); }
+    finally {
+      railBusy = false;
+      updateRailMode();
+      await refreshRail();
+      if (document.activeElement === document.body) (railRestore.hidden ? railSingle : railRestore).focus();
+    }
+  }
+
+  // One request per live app, including a cached miss for icon-less clients.
+  const railIcons = new Map();
+  function appIcon(key, label, w) {
+    const badge = document.createElement('span');
+    badge.className = 'rail-icon';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.style.background = appBadgeColor(`app:${key}`);
+    badge.textContent = [...label][0].toUpperCase();
+    if (!railData.layout_supported) return badge;
+    if (!railIcons.has(key)) {
+      const pixels = fetch(`/api/windows/${w.id}/icon`).then(r => r.arrayBuffer())
+        .then(buf => buf.byteLength === 4096 ? new ImageData(new Uint8ClampedArray(buf), 32, 32) : null)
+        .catch(() => null);
+      railIcons.set(key, {id:w.id, pixels});
+    }
+    railIcons.get(key).pixels.then(image => {
+      if (!image || !badge.isConnected) return;
+      const icon = document.createElement('canvas');
+      icon.width = icon.height = 32;
+      icon.className = badge.className;
+      icon.setAttribute('aria-hidden', 'true');
+      icon.getContext('2d').putImageData(image, 0, 0);
+      badge.replaceWith(icon);
+    });
+    return badge;
+  }
+
+  function drawApps() {
+    const groups = new Map();
+    const names = new Map(railData.monitors.map(m => [m.id, m.name]));
+    for (const w of railData.windows) {
+      const key = w.app_class?.toLowerCase() || `#${w.id}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(w);
+    }
+    const pins = (quickDockPrefs.pinned_apps || []).map(p => (p.app_class || '').toLowerCase());
+    const order = key => pins.includes(key) ? pins.indexOf(key) : Infinity;
+    const keys = [...groups.keys()].sort((a,b) => order(a)-order(b) || a.localeCompare(b));
+    const signature = JSON.stringify([railLayout.mode, expandedApp, pins, [...names],
+      railData.windows.map(w => [w.id, w.pid, w.title, w.app_class, w.monitor_id, w.is_active, w.is_minimized])]);
+    if (signature === appSignature) return;
+    appSignature = signature;
+    for (const [key, icon] of railIcons) {
+      if (!groups.get(key)?.some(w => w.id === icon.id)) railIcons.delete(key);
+    }
+    const previous = document.activeElement?.dataset.railKey;
+    const scroll = railApps.scrollTop;
+    railApps.replaceChildren();
+    function entry(key, list, child) {
+      const w = list[0];
+      const title = w.title || w.app_class || '未命名窗口';
+      const label = child ? title : shortAppLabel(w.app_class, title, true);
+      const displays = [...new Set(list.map(x => names.get(x.monitor_id) || `#${x.monitor_id}`))].join(' · ');
+      const b = document.createElement('button');
+      b.dataset.railKey = child ? `w${w.id}` : `a${key}`;
+      b.title = `${list.length > 1 ? label : title} · ${displays}`;
+      b.setAttribute('aria-current', String(list.some(x => x.is_active)));
+      if (child) b.className = 'rail-window';
+      else {
+        b.dataset.group = key;
+        b.append(appIcon(key, label, w));
+      }
+      const caption = document.createElement('span');
+      caption.className = 'rail-caption';
+      caption.textContent = `${!child && pins.includes(key) ? '★ ' : ''}${label}${list.length > 1 ? ` ×${list.length}` : ''}`;
+      const detail = document.createElement('small');
+      detail.textContent = `${displays}${list.length === 1 && w.is_minimized ? ' · 最小化' : ''}`;
+      caption.append(detail);
+      b.append(caption);
+      if (list.length > 1) {
+        b.setAttribute('aria-expanded', String(expandedApp === key));
+        b.onclick = () => { expandedApp = expandedApp === key ? null : key; drawApps(); };
+      } else {
+        b.onclick = () => selectWindow(w);
+        b.draggable = railLayout.mode === 'multi';
+        b.ondragstart = e => {
+          railDrag = w;
+          e.dataTransfer.setData('application/x-omnidesk-window', String(w.id));
+          e.dataTransfer.effectAllowed = 'move';
+        };
+        b.ondragend = clearRailDrag;
+      }
+      railApps.append(b);
+    }
+    for (const key of keys) {
+      const list = groups.get(key);
+      entry(key, list, false);
+      if (key === expandedApp && list.length > 1) for (const w of list) entry(key, [w], true);
+    }
+    if (!keys.length) railApps.textContent = '暂无运行窗口';
+    railApps.scrollTop = scroll;
+    if (previous) ([...railApps.children].find(b => b.dataset.railKey === previous) || railApps.firstElementChild)?.focus({preventScroll:true});
+  }
+
+  function clearRailDrag() {
+    railDrag = null;
+    document.querySelectorAll('#hud-monitors .rail-target').forEach(el => el.classList.remove('rail-target'));
+  }
+  function bindRailTarget(btn, mon) {
+    btn.ondragover = e => {
+      if (!railDrag || railLayout.mode !== 'multi' || mon.is_virtual) return;
+      e.preventDefault();
+      btn.classList.add('rail-target');
+    };
+    btn.ondragleave = () => btn.classList.remove('rail-target');
+    btn.ondrop = e => {
+      if (!railDrag || railLayout.mode !== 'multi' || mon.is_virtual) return;
+      e.preventDefault();
+      const w = railDrag;
+      clearRailDrag();
+      if (w.monitor_id !== mon.id) selectWindow(w, mon);
+    };
+  }
+  async function selectWindow(w, moveTo = null) {
+    if (railBusy) return;
+    const revision = ++railRevision;
+    const body = {window_id:w.id, pid:w.pid, app_class:w.app_class || ''};
+    if (moveTo) Object.assign(body, {monitor_id:moveTo.id, monitor_name:moveTo.name, activate:true});
+    railBusy = true;
+    updateRailMode();
+    try {
+      const r = await fetch(`/api/windows/${moveTo ? 'move' : 'switch-app'}`, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+      }).then(x => x.json());
+      if (revision !== railRevision) return;
+      if (!r.ok) throw Error(r.error || '窗口已关闭');
+      if (moveTo) {
+        await new Promise(resolve => setTimeout(resolve, 160));
+        const now = await readRailWindows();
+        if (!now.windows?.some(x => x.id === w.id && x.monitor_id === moveTo.id)) throw Error('未确认移动，请刷新');
+        acceptRailData(now);
+        showToast(`已移至 ${moveTo.name}`);
+      } else {
+        if (!(railLayout.mode === 'single' && railLayout.owner) && Number.isInteger(r.monitor_id) && r.monitor_id !== currentMon) connectStream(r.monitor_id);
+        if (compactRail.matches) showRail(false, false);
+        canvas.focus();
+      }
+    } catch (error) { showToast(error.message || '操作失败'); }
+    finally { railBusy = false; updateRailMode(); refreshRail(); }
+  }
 
   // Drag-and-Drop File Portal directly onto screen
   const dropMask = document.getElementById('drop-mask');
@@ -4805,6 +5268,8 @@ pub const STUDIO_HTML: &str = concat!(
     await Promise.all([refreshTopology(), refreshImeStatus(), syncPluginStateMap()]);
     renderQuickDock();
     connectStream(currentMon);
+    refreshRail();
+    showRail(!compactRail.matches && !isPopout && !document.body.classList.contains('zen'), false);
   }
 
   (async () => {

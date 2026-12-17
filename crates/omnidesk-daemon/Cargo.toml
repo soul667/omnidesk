@@ -7,6 +7,12 @@ edition.workspace = true
 name = "omnidesk"
 path = "src/main.rs"
 
+[features]
+dock-guardian = ["dep:rustix"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["event", "net", "process", "time"], optional = true }
+
 [dependencies]
 omnidesk-core = { path = "../omnidesk-core" }
 omnidesk-platform = { path = "../omnidesk-platform" }

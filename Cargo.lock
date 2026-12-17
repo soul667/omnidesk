@@ -1048,6 +1048,7 @@ dependencies = [
  "parking_lot",
  "qrcodegen",
  "rayon",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",

@@ -31,7 +31,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use tower_http::cors::CorsLayer;
 use tracing::info;
@@ -53,6 +53,7 @@ pub struct AppState {
     pub codec_telemetry: Arc<PluginTelemetryNode>,
     pub ime_plugin: Arc<ImeSwitcherPlugin>,
     pub practical: Arc<PracticalPluginsHub>,
+    pub layout_supported: bool,
     pub clipboard_telemetry: Arc<PluginTelemetryNode>,
     clipboard: Arc<Mutex<Clipboard>>,
     pub thumb_cache: Arc<RwLock<HashMap<MonitorId, (Instant, bytes::Bytes)>>>,
@@ -103,6 +104,8 @@ pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Resul
         .route("/api/ime/status", get(api_ime_status))
         .route("/api/ime/switch", post(api_ime_switch))
         .route("/api/windows", get(api_windows_list))
+        .route("/api/windows/:id/icon", get(api_window_icon))
+        .route("/api/windows/layout", post(api_windows_layout))
         .route("/api/windows/move", post(api_windows_move))
         .route("/api/windows/activate", post(api_windows_activate))
         .route("/api/windows/close", post(api_windows_close))
@@ -118,16 +121,24 @@ pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Resul
             trusted_ip_middleware,
         ))
         .layer(CorsLayer::permissive())
-        .with_state(state);
+        .with_state(state.clone());
 
     info!("OmniDesk Studio (TCP_NODELAY) listening on http://{}", bind);
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    axum::serve(
+    let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .tcp_nodelay(true)
-    .await?;
+    .tcp_nodelay(true);
+    #[cfg(target_os = "linux")]
+    if state.layout_supported {
+        return state
+            .practical
+            .layouts
+            .serve_until_shutdown(state.capture, std::future::IntoFuture::into_future(server))
+            .await;
+    }
+    server.await?;
     Ok(())
 }
 
@@ -657,6 +668,10 @@ async fn api_toggle_plugin(
 struct WindowMoveReq {
     window_id: u32,
     monitor_id: u32,
+    // Optional for existing overview clients. A polled dock row may be stale.
+    monitor_name: Option<String>,
+    app_class: Option<String>,
+    pid: Option<u32>,
     #[serde(default = "default_true")]
     activate: bool,
 }
@@ -670,11 +685,60 @@ struct WindowIdReq {
     window_id: u32,
 }
 
-async fn api_windows_list(State(st): State<AppState>) -> Json<Value> {
-    let monitors = st.kernel.monitors();
-    let mons_clone = monitors.clone();
+// Fixed 32×32 RGBA; no icon data is included in periodic window lists.
+async fn api_window_icon(State(st): State<AppState>, Path(id): Path<u32>) -> impl IntoResponse {
+    if st.layout_supported {
+        let icon = tokio::task::spawn_blocking(move || {
+            omnidesk_platform::window_manager::window_icon_rgba(id)
+        }).await;
+        if let Ok(Ok(bytes)) = icon {
+            if !bytes.is_empty() {
+                return ([(header::CACHE_CONTROL, "no-store")], bytes).into_response();
+            }
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+fn view_id(headers: &HeaderMap) -> &str {
+    headers
+        .get("x-omnidesk-view")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
+async fn api_windows_layout(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(action): Json<crate::layout::Action>,
+) -> Json<Value> {
+    if !st.layout_supported {
+        return Json(json!({"ok": false, "error": "单屏收拢需要 Linux X11"}));
+    }
+    let tab = view_id(&headers).to_owned();
+    let result = tokio::task::spawn_blocking(move || {
+        st.practical.layouts.change(&tab, action, st.capture.as_ref())
+    })
+    .await;
+    match result {
+        Ok(Ok(layout)) => Json(json!({"ok": true, "layout": layout})),
+        Ok(Err(e)) => Json(json!({"ok": false, "error": e.to_string()})),
+        Err(_) => Json(json!({"ok": false, "error": "布局操作中断，请刷新"})),
+    }
+}
+
+async fn api_windows_list(State(st): State<AppState>, headers: HeaderMap) -> Json<Value> {
+    let hub = st.practical.clone();
+    let tab = view_id(&headers).to_owned();
+    let scheduler = st.scheduler.clone();
+    let kernel = st.kernel.clone();
     let res = tokio::task::spawn_blocking(move || {
-        omnidesk_platform::list_desktop_windows(&mons_clone)
+        if st.layout_supported {
+            scheduler.sync_monitor_workers();
+        }
+        let layout = hub.layouts.status(&tab);
+        let monitors = kernel.monitors();
+        (omnidesk_platform::list_desktop_windows(&monitors), layout, monitors)
     })
     .await;
 
@@ -687,18 +751,21 @@ async fn api_windows_list(State(st): State<AppState>) -> Json<Value> {
     let last_caged_title = st.practical.last_caged_title();
 
     match res {
-        Ok(Ok(windows)) => Json(json!({
+        Ok((Ok(windows), layout, monitors)) => Json(json!({
             "ok": true,
+            "layout": layout,
+            "layout_supported": st.layout_supported,
             "monitors": monitors,
             "windows": windows,
             "cage_enabled": cage_enabled,
             "active_remote_monitor": active_remote_monitor,
             "last_caged_title": last_caged_title,
         })),
-        Ok(Err(e)) => Json(json!({
+        Ok((Err(e), layout, _)) => Json(json!({
             "ok": false,
+            "layout": layout,
             "error": e.to_string(),
-            "monitors": monitors,
+            "monitors": st.kernel.monitors(),
             "windows": [],
             "cage_enabled": cage_enabled,
             "active_remote_monitor": active_remote_monitor,
@@ -706,7 +773,7 @@ async fn api_windows_list(State(st): State<AppState>) -> Json<Value> {
         Err(e) => Json(json!({
             "ok": false,
             "error": e.to_string(),
-            "monitors": monitors,
+            "monitors": st.kernel.monitors(),
             "windows": [],
             "cage_enabled": cage_enabled,
             "active_remote_monitor": active_remote_monitor,
@@ -725,7 +792,18 @@ async fn api_windows_move(
     let wid = req.window_id;
     let act = req.activate;
     let res = tokio::task::spawn_blocking(move || {
-        omnidesk_platform::move_window_to_monitor(wid, &target, act)
+        st.practical.layouts.manual_move(|| {
+            if let (Some(name), Some(class)) = (req.monitor_name, req.app_class) {
+                let monitors = st.capture.list_monitors()?;
+                let live = monitors.iter().find(|m| m.id == target.id && m.name == name && !m.is_virtual)
+                    .ok_or_else(|| anyhow::anyhow!("屏幕已改变，请刷新"))?;
+                let windows = omnidesk_platform::list_desktop_windows(&monitors)?;
+                anyhow::ensure!(windows.iter().any(|w| w.id == wid && w.app_class == class && w.pid == req.pid),
+                    "窗口已改变，请刷新");
+                return omnidesk_platform::move_window_to_monitor(wid, live, act);
+            }
+            omnidesk_platform::move_window_to_monitor(wid, &target, act)
+        })
     })
     .await;
     match res {
@@ -758,6 +836,7 @@ async fn api_windows_close(Json(req): Json<WindowIdReq>) -> Json<Value> {
 #[derive(Deserialize)]
 struct SwitchAppReq {
     app_class: String,
+    pid: Option<u32>,
     #[serde(default)]
     title_hint: String,
     #[serde(default)]
@@ -776,20 +855,22 @@ async fn api_windows_switch_app(
 
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<omnidesk_platform::DesktopWindowInfo>> {
         let wins = omnidesk_platform::list_desktop_windows(&mons_clone)?;
-        let picked = target_wid
-            .and_then(|wid| wins.iter().find(|w| w.id == wid).cloned())
-            .or_else(|| {
-                if !title_q.is_empty() {
-                    wins.iter()
-                        .find(|w| {
-                            w.app_class.to_lowercase() == app_q
-                                && w.title.to_lowercase().contains(&title_q)
-                        })
-                        .cloned()
-                } else {
-                    None
-                }
-            })
+        // An explicit selection must never fall through to a different window
+        // of the same app when a stale row was clicked. Pins have no XID.
+        if let Some(wid) = target_wid {
+            let exact = wins.into_iter().find(|w| {
+                w.id == wid && req.pid.is_none_or(|pid| w.pid == Some(pid))
+                    && (app_q.is_empty() || w.app_class.to_lowercase() == app_q)
+            });
+            if let Some(w) = &exact {
+                omnidesk_platform::activate_desktop_window(w.id)?;
+            }
+            return Ok(exact);
+        }
+        let picked = wins.iter()
+            .find(|w| !title_q.is_empty() && w.app_class.to_lowercase() == app_q
+                && w.title.to_lowercase().contains(&title_q))
+            .cloned()
             .or_else(|| {
                 wins.iter()
                     .find(|w| !app_q.is_empty() && w.app_class.to_lowercase() == app_q)
@@ -806,7 +887,7 @@ async fn api_windows_switch_app(
             });
 
         if let Some(ref w) = picked {
-            let _ = omnidesk_platform::activate_desktop_window(w.id);
+            omnidesk_platform::activate_desktop_window(w.id)?;
         }
         Ok(picked)
     })
@@ -1118,8 +1199,17 @@ async fn ws_stream_monitor(
     let peer_ip = canonical_ip(peer_addr.ip());
     let trace_moves = params.get("moveTiming").is_some_and(|v| v == "1");
     ws.on_upgrade(move |socket| {
-        handle_monitor_ws(socket, peer_ip, ua, monitor_id, profile, trace_moves, st)
+        let view = params.get("view").filter(|id| !id.is_empty() && id.len() <= 64)
+            .map(|id| st.practical.layouts.watch(id.clone(), monitor_id));
+        let options = StreamOptions { profile, trace_moves, view };
+        handle_monitor_ws(socket, peer_ip, ua, monitor_id, options, st)
     })
+}
+
+struct StreamOptions {
+    profile: NetQualityProfile,
+    trace_moves: bool,
+    view: Option<crate::layout::View>,
 }
 
 async fn handle_monitor_ws(
@@ -1127,8 +1217,7 @@ async fn handle_monitor_ws(
     peer_ip: std::net::IpAddr,
     ua: String,
     monitor_id: MonitorId,
-    initial_profile: NetQualityProfile,
-    trace_moves: bool,
+    options: StreamOptions,
     st: AppState,
 ) {
     let _online_guard = st.security.mark_stream_active(peer_ip, &ua);
@@ -1137,7 +1226,10 @@ async fn handle_monitor_ws(
     st.practical.sync_physical_curtain(&st.kernel.monitors(), true);
     let mut rx = st.kernel.subscribe_monitor(monitor_id);
 
-    let mut current_profile = initial_profile;
+    let StreamOptions { profile, trace_moves, view } = options;
+    let mut current_profile = profile;
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let force_kf = Arc::new(AtomicBool::new(true));
     let mut prev_sent: Option<Arc<FrameEnvelope>> = None;
     let mut in_flight: VecDeque<(u32, Instant)> = VecDeque::with_capacity(8);
@@ -1154,6 +1246,11 @@ async fn handle_monitor_ws(
 
     loop {
         tokio::select! {
+            _ = heartbeat.tick(), if view.is_some() => {
+                if socket.send(Message::Ping(Default::default())).await.is_err() {
+                    break;
+                }
+            }
             changed = rx.changed() => {
                 if changed.is_err() {
                     break;
@@ -1374,6 +1471,9 @@ async fn handle_monitor_ws(
                             }
                         }
                     }
+                    Some(Ok(Message::Pong(_))) => {
+                        if let Some(view) = &view { view.pong(); }
+                    }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     _ => {}
                 }
@@ -1480,6 +1580,24 @@ pub fn build_app_state(
 
     let ime_plugin = ImeSwitcherPlugin::register(&kernel);
     let practical = PracticalPluginsHub::register(&kernel);
+    let layout_supported = cfg!(target_os = "linux") && !platform.is_synthetic_fallback;
+    if layout_supported {
+        let hub = practical.clone();
+        let capture = platform.capture.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                if !hub.layouts.active() { continue; }
+                let hub = hub.clone();
+                let capture = capture.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Err(e) = hub.layouts.tick(capture.as_ref()) {
+                        tracing::warn!("single-screen reconciliation: {e}");
+                    }
+                }).await;
+            }
+        });
+    }
     let clipboard_telemetry = PluginTelemetryNode::new(
         "input.clipboard_bridge",
         "Cross-OS Bidirectional Clipboard & Instant Paste",
@@ -1523,6 +1641,7 @@ pub fn build_app_state(
         codec_telemetry,
         ime_plugin,
         practical,
+        layout_supported,
         clipboard_telemetry,
         clipboard,
         thumb_cache,

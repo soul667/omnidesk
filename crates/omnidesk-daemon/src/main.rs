@@ -2,6 +2,7 @@ mod bench;
 mod capture_scheduler;
 mod clipboard;
 mod ime_plugin;
+mod layout;
 mod move_timing;
 mod practical_plugins;
 mod server;
@@ -71,8 +72,16 @@ enum Commands {
     },
 }
 
+fn main() -> Result<()> {
+    #[cfg(all(target_os = "linux", feature = "dock-guardian"))]
+    if layout::guardian::requested() {
+        return layout::guardian::run(omnidesk_platform::window_manager::LayoutConnection::live_monitors);
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     // RSI Round 4: Cap codec Rayon pool to 6 nimble worker threads so work-stealing barriers never
     // stall behind straggler threads when the host runs 40-thread ML/RL training workloads!
     let codec_threads = std::thread::available_parallelism()
