@@ -21,11 +21,10 @@ use omnidesk_ai::{
 use omnidesk_codecs::{probe_hardware_encoders, HwEncoderCapability, SimdAdaptiveTileCodec};
 use omnidesk_core::{
     canonical_ip, is_loopback_ip, render_qr_svg, scan_dirty_tiles, CaptureBackend, CodecPlugin,
-    CursorOverlayPlugin, FrameEnvelope, InputEvent, InputInjectorBackend, MonitorId,
+    CursorOverlayPlugin, FrameEnvelope, GuardedFrame, InputEvent, InputInjectorBackend, MonitorId,
     NetQualityProfile, OmniKernel, PluginKind, PluginTelemetryNode, SecurityGuard,
     VirtualDisplayBackend, VirtualMonitorSpec, DEFAULT_INITIAL_PASSWORD,
 };
-use parking_lot::RwLock;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -59,7 +58,6 @@ pub struct AppState {
     pub layout_supported: bool,
     pub clipboard_telemetry: Arc<PluginTelemetryNode>,
     clipboard: Arc<Mutex<Clipboard>>,
-    pub thumb_cache: Arc<RwLock<HashMap<MonitorId, (Instant, bytes::Bytes)>>>,
     pub hw_caps: HwEncoderCapability,
 }
 
@@ -449,65 +447,33 @@ async fn api_monitor_thumb(
     State(st): State<AppState>,
     Path(monitor_id): Path<MonitorId>,
 ) -> Response {
-    {
-        let cache = st.thumb_cache.read();
-        if let Some((ts, ref jpeg)) = cache.get(&monitor_id) {
-            if ts.elapsed().as_millis() < 1100 {
-                return (
-                    StatusCode::OK,
-                    [
-                        (header::CONTENT_TYPE, "image/jpeg"),
-                        (header::CACHE_CONTROL, "no-store, max-age=0"),
-                    ],
-                    jpeg.clone(),
-                )
-                    .into_response();
-            }
-        }
-    }
-
-    let frame_res = if let Some(cached) = st
-        .kernel
-        .latest_frame(monitor_id)
-        .filter(|f| FrameEnvelope::now_us().saturating_sub(f.capture_ts_us) <= 1_500_000)
-    {
-        Ok(cached)
-    } else {
-        let cap = st.capture.clone();
-        let pool = st.kernel.frame_pool.clone();
-        match tokio::task::spawn_blocking(move || cap.capture_monitor(monitor_id, &pool)).await {
-            Ok(Ok(f)) => Ok(Arc::new(f)),
-            Ok(Err(e)) => Err(e),
-            Err(e) => Err(anyhow::anyhow!("join error: {e}")),
-        }
-    };
-
-    let frame = match frame_res {
+    // No independent JPEG cache: reuse only a current checked stream frame.
+    let guarded = match st.kernel.export_frame(st.capture.clone(), monitor_id, false).await {
         Ok(f) => f,
         Err(e) => {
             return (
-                StatusCode::NOT_FOUND,
+                StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({ "ok": false, "error": e.to_string() })),
             )
                 .into_response();
         }
     };
 
+    let Ok(frame) = guarded.pixels(&st.kernel).cloned() else {
+        return StatusCode::CONFLICT.into_response();
+    };
     let encoded =
         tokio::task::spawn_blocking(move || encode_frame_jpeg_bytes(&frame, None, 360, 74)).await;
     match encoded {
+        Ok(Ok(_)) if guarded.pixels(&st.kernel).is_err() => StatusCode::CONFLICT.into_response(),
         Ok(Ok((jpeg_bytes, _, _))) => {
-            let shared = bytes::Bytes::from(jpeg_bytes);
-            st.thumb_cache
-                .write()
-                .insert(monitor_id, (Instant::now(), shared.clone()));
             (
                 StatusCode::OK,
                 [
                     (header::CONTENT_TYPE, "image/jpeg"),
                     (header::CACHE_CONTROL, "no-store, max-age=0"),
                 ],
-                shared,
+                jpeg_bytes,
             )
                 .into_response()
         }
@@ -959,10 +925,20 @@ async fn api_plugin_snapshot(
             .into_response();
     }
     let t0 = Instant::now();
-    let cap = st.capture.clone();
-    let pool = st.kernel.frame_pool.clone();
+    let guarded = match st.kernel.export_frame(st.capture.clone(), monitor_id, true).await {
+        Ok(f) => f,
+        Err(e) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let Ok(frame) = guarded.pixels(&st.kernel).cloned() else {
+        return StatusCode::CONFLICT.into_response();
+    };
     let res = tokio::task::spawn_blocking(move || {
-        let frame = cap.capture_monitor(monitor_id, &pool)?;
         let mon_name = frame.monitor.name.clone();
         let png = encode_frame_png_bytes(&frame)?;
         Ok::<_, anyhow::Error>((mon_name, png))
@@ -971,6 +947,11 @@ async fn api_plugin_snapshot(
 
     match res {
         Ok(Ok((mon_name, png))) => {
+            if guarded.pixels(&st.kernel).is_err()
+                || !st.practical.lossless_snapshot.enabled.load(Ordering::Relaxed)
+            {
+                return StatusCode::CONFLICT.into_response();
+            }
             st.practical
                 .lossless_snapshot
                 .record_ok(t0.elapsed().as_micros() as u64);
@@ -979,6 +960,7 @@ async fn api_plugin_snapshot(
                 StatusCode::OK,
                 [
                     (header::CONTENT_TYPE, "image/png".to_string()),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
                     (
                         header::CONTENT_DISPOSITION,
                         format!("attachment; filename=\"{fname}\""),
@@ -1175,23 +1157,13 @@ struct VlmReq {
 }
 
 async fn api_vlm_inspect(State(st): State<AppState>, Json(req): Json<VlmReq>) -> Json<Value> {
-    let fresh_cached = st
-        .kernel
-        .latest_frame(req.monitor_id)
-        .filter(|f| FrameEnvelope::now_us().saturating_sub(f.capture_ts_us) <= 1_500_000);
-    let frame = match fresh_cached {
-        Some(f) => f,
-        None => match st
-            .capture
-            .capture_monitor(req.monitor_id, &st.kernel.frame_pool)
-        {
-            Ok(raw) => Arc::new(raw),
-            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
-        },
+    let frame = match st.kernel.export_frame(st.capture.clone(), req.monitor_id, false).await {
+        Ok(f) => f,
+        Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
     };
     match st
         .ai_bridge
-        .vlm_inspect_frame(&frame, &req.prompt, req.model.as_deref())
+        .vlm_inspect_frame(&st.kernel, &frame, &req.prompt, req.model.as_deref())
         .await
     {
         Ok(answer) => Json(json!({ "ok": true, "answer": answer })),
@@ -1262,7 +1234,7 @@ async fn handle_monitor_ws(
     let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let force_kf = Arc::new(AtomicBool::new(true));
-    let mut prev_sent: Option<Arc<FrameEnvelope>> = None;
+    let mut prev_sent: Option<GuardedFrame> = None;
     let mut in_flight: VecDeque<(u32, Instant)> = VecDeque::with_capacity(8);
     let mut ewma_rtt_ms: f64 = 0.0;
     let mut last_encode_us: u64 = 0;
@@ -1287,20 +1259,25 @@ async fn handle_monitor_ws(
                     break;
                 }
                 let maybe_frame = rx.borrow_and_update().clone();
-                let Some(curr) = maybe_frame else { continue; };
+                let Some(guarded) = maybe_frame else { continue; };
+                let Ok(curr) = guarded.pixels(&st.kernel) else { continue; };
+                // Never delta against a frame from another mask policy or geometry.
+                let prev_clone = prev_sent.as_ref()
+                    .and_then(|old| old.pixels(&st.kernel).ok())
+                    .filter(|old| old.monitor == curr.monitor && old.stride == curr.stride)
+                    .cloned();
 
                 // Evict stale un-ACKed frames (>260ms) and apply anti-bufferbloat window (MAX_IN_FLIGHT = 3)
                 while in_flight.front().is_some_and(|(_, ts)| ts.elapsed().as_millis() > 260) {
                     in_flight.pop_front();
                 }
-                let kf = force_kf.swap(false, Ordering::Relaxed) || prev_sent.is_none();
+                let kf = force_kf.swap(false, Ordering::Relaxed) || prev_clone.is_none();
                 if !kf && in_flight.len() >= 3 {
                     // Coalesce intermediate frame into next VSync tick to keep end-to-end latency ultra-low
                     continue;
                 }
 
                 let profile_snap = current_profile;
-                let prev_clone = prev_sent.clone();
                 let curr_clone = curr.clone();
                 let codec_telem = st.codec_telemetry.clone();
 
@@ -1319,6 +1296,10 @@ async fn handle_monitor_ws(
 
                 match encoded {
                     Ok(Ok(Some(pkt))) => {
+                        if guarded.pixels(&st.kernel).is_err() {
+                            force_kf.store(true, Ordering::Relaxed);
+                            continue;
+                        }
                         let pkt_seq = pkt.seq as u32;
                         last_encode_us = pkt.encode_us;
                         last_scan_us = pkt.scan_us;
@@ -1344,7 +1325,7 @@ async fn handle_monitor_ws(
                                 break;
                             }
                         }
-                        prev_sent = Some(curr);
+                        prev_sent = Some(guarded);
                     }
                     Ok(Ok(None)) => {}
                     _ => {
@@ -1603,7 +1584,6 @@ pub fn build_app_state(
     );
     kernel.register_telemetry_node(clipboard_telemetry.clone());
     let clipboard = Arc::new(Mutex::new(Clipboard::new(System)));
-    let thumb_cache = Arc::new(RwLock::new(HashMap::new()));
     let scheduler = MonitorCaptureScheduler::new(kernel.clone(), platform.capture.clone(), fps);
     scheduler.sync_monitor_workers();
 
@@ -1647,7 +1627,6 @@ pub fn build_app_state(
         layout_supported,
         clipboard_telemetry,
         clipboard,
-        thumb_cache,
         hw_caps,
     })
 }

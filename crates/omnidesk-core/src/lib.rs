@@ -10,7 +10,7 @@ pub use frame::{
     PooledAlignedBytes, Rect, VirtualMonitorSpec,
 };
 pub use plugin::{
-    CaptureBackend, CodecPlugin, CodecTag, EncodedPacket, FrameFilterPlugin, InputEvent,
+    CaptureBackend, CodecPlugin, CodecTag, EncodedPacket, FrameFilterPlugin, GuardedFrame, InputEvent,
     InputFilterPlugin, InputInjectorBackend, NetQualityProfile, OmniKernel, PluginKind,
     PluginStatusSnapshot, PluginTelemetryNode, VirtualDisplayBackend,
 };

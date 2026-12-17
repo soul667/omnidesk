@@ -4,7 +4,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::{ColorType, ImageEncoder};
 use omnidesk_core::{
-    FrameEnvelope, FrameFilterPlugin, MonitorId, MonitorInfo, PixelFormat, PluginKind, Rect,
+    FrameEnvelope, FrameFilterPlugin, GuardedFrame, MonitorId, MonitorInfo, OmniKernel, PixelFormat,
+    PluginKind, Rect,
 };
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -308,10 +309,12 @@ impl AiBridgeClient {
 
     pub async fn vlm_inspect_frame(
         &self,
-        frame: &FrameEnvelope,
+        kernel: &OmniKernel,
+        guarded: &GuardedFrame,
         prompt: &str,
         model_override: Option<&str>,
     ) -> Result<String> {
+        let frame = guarded.pixels(kernel)?;
         let (b64, w, h) = encode_frame_jpeg_base64(frame, None, 1366, 82)?;
         let model = model_override.unwrap_or(&self.vlm_model);
         let body = serde_json::json!({
@@ -345,13 +348,13 @@ impl AiBridgeClient {
             "temperature": 0.2
         });
 
-        let resp = self
+        let request = self
             .http
             .post(&self.vlm_api_url)
             .bearer_auth(&self.vlm_api_key)
-            .json(&body)
-            .send()
-            .await?;
+            .json(&body);
+        guarded.pixels(kernel)?;
+        let resp = request.send().await?;
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -360,6 +363,7 @@ impl AiBridgeClient {
         }
 
         let val: serde_json::Value = resp.json().await?;
+        guarded.pixels(kernel)?;
         let answer = val
             .pointer("/choices/0/message/content")
             .and_then(|v| v.as_str())

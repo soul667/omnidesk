@@ -153,11 +153,16 @@ impl FramePool {
 
     pub fn checkout(self: &Arc<Self>, len: usize) -> PooledAlignedBytes {
         let mut guard = self.free.lock();
-        if let Some(pos) = guard.iter().position(|b| b.capacity() >= len && b.capacity() <= len * 2)
+        if let Some(pos) = guard
+            .iter()
+            .position(|b| b.capacity() >= len && b.capacity() <= len * 2)
         {
             let mut buf = guard.swap_remove(pos);
             drop(guard);
             buf.resize_within_cap(len);
+            // A backend can return a short/partial copy into a recycled buffer.
+            // Unwritten rows must never inherit another capture's pixels.
+            buf.as_mut_slice().fill(0);
             self.reused_count
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return PooledAlignedBytes {

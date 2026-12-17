@@ -117,24 +117,20 @@ impl McpServiceContext {
             }
 
             "omnidesk_capture_monitor" => {
-                let mon_id = args.get("monitor_id").and_then(|v| v.as_u64()).unwrap_or(0) as MonitorId;
+                let mon_id = args.get("monitor_id").cloned()
+                    .map(serde_json::from_value::<MonitorId>).transpose()?.unwrap_or(0);
                 let max_width = args.get("max_width").and_then(|v| v.as_u64()).unwrap_or(1366) as u32;
                 let quality = args.get("quality").and_then(|v| v.as_u64()).unwrap_or(82) as u8;
-                let crop = args.get("crop").and_then(|c| serde_json::from_value::<Rect>(c.clone()).ok());
-
-                let frame = match self.kernel.latest_frame(mon_id) {
-                    Some(f) => f,
-                    None => {
-                        let mut raw = self.capture.capture_monitor(mon_id, &self.kernel.frame_pool)?;
-                        self.kernel.run_frame_filters(&mut raw);
-                        let arc = Arc::new(raw);
-                        self.kernel.publish_frame(arc.clone());
-                        arc
-                    }
-                };
-
-                let (b64, w, h) = encode_frame_jpeg_base64(&frame, crop, max_width, quality)?;
-                Ok(json!({
+                let crop = args.get("crop").cloned()
+                    .map(serde_json::from_value::<Rect>).transpose()?;
+                let guarded = self.kernel.export_frame(self.capture.clone(), mon_id, false).await?;
+                let frame = guarded.pixels(&self.kernel)?;
+                if let Some(r) = crop {
+                    anyhow::ensure!(r.clamp_to(frame.monitor.width, frame.monitor.height) == Some(r),
+                        "invalid crop; refusing full-frame fallback");
+                }
+                let (b64, w, h) = encode_frame_jpeg_base64(frame, crop, max_width, quality)?;
+                let result = json!({
                     "content": [
                         {
                             "type": "text",
@@ -156,7 +152,9 @@ impl McpServiceContext {
                             "mimeType": "image/jpeg"
                         }
                     ]
-                }))
+                });
+                guarded.pixels(&self.kernel)?;
+                Ok(result)
             }
 
             "omnidesk_input_action" => {
@@ -303,22 +301,16 @@ impl McpServiceContext {
             }
 
             "omnidesk_vlm_analyze" => {
-                let mon_id = args.get("monitor_id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let mon_id = args.get("monitor_id").cloned()
+                    .map(serde_json::from_value::<MonitorId>).transpose()?.unwrap_or(0);
                 let prompt = args
                     .get("prompt")
                     .and_then(|v| v.as_str())
                     .unwrap_or("Describe the active windows and key content on this screen concisely.");
                 let model = args.get("model").and_then(|v| v.as_str());
 
-                let frame = match self.kernel.latest_frame(mon_id) {
-                    Some(f) => f,
-                    None => Arc::new(
-                        self.capture
-                            .capture_monitor(mon_id, &self.kernel.frame_pool)?,
-                    ),
-                };
-
-                let answer = self.ai_bridge.vlm_inspect_frame(&frame, prompt, model).await?;
+                let frame = self.kernel.export_frame(self.capture.clone(), mon_id, false).await?;
+                let answer = self.ai_bridge.vlm_inspect_frame(&self.kernel, &frame, prompt, model).await?;
                 Ok(mcp_text(answer))
             }
 

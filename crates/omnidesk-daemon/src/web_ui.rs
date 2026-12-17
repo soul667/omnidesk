@@ -898,6 +898,17 @@ pub const STUDIO_HTML: &str = concat!(
     display: inline-block;
   }
   .sw input { opacity: 0; width: 0; height: 0; }
+  #plugin-list .sw input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    scroll-margin-block: 4px;
+  }
+  #plugin-list .sw input:focus-visible + .sw-track {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+  }
   .sw-track {
     position: absolute;
     inset: 0;
@@ -1021,6 +1032,11 @@ pub const STUDIO_HTML: &str = concat!(
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+  #toast.snapshot-notice {
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    text-wrap: balance;
   }
   #toast.show {
     opacity: 1;
@@ -1799,6 +1815,7 @@ pub const STUDIO_HTML: &str = concat!(
   <!-- Tab 1: Display Layout, Quality & Frame Rate -->
   <section class="pane active" id="p-display">
     <div id="minimap"></div>
+    <div class="sub" style="color:var(--fg-2)">缩略图可能显示未打码的画面。</div>
     <div class="group">
       <div class="row">
         <span>画质</span>
@@ -1882,9 +1899,9 @@ pub const STUDIO_HTML: &str = concat!(
         <span class="sub">拖拽文件到画面可直接上传</span>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
-        <button class="btn" id="btn-snap-png">原画无损截屏</button>
+        <button class="btn" id="btn-snap-png">原画 PNG（不打码）</button>
         <button class="btn" id="btn-pick-file">上传文件</button>
-        <button class="btn" id="btn-region" style="grid-column:1/-1">区域截图与录制</button>
+        <button class="btn" id="btn-region" style="grid-column:1/-1">区域截图与录制（取自当前画面）</button>
       </div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;">
         <button class="btn chord-btn" data-chord="alt_tab">Alt+Tab</button>
@@ -1893,12 +1910,14 @@ pub const STUDIO_HTML: &str = concat!(
       </div>
       <div id="recent-files" style="display:none;flex-direction:column;gap:4px;border-top:1px solid var(--border);padding-top:6px;"></div>
     </div>
+    <div class="sub" style="color:var(--fg-2)">请逐屏核对远程画面的打码范围。固定区域默认从每屏 (2080, 24) 开始，大小为 440×160 像素，可能部分或全部落在屏外。</div>
     <div class="group" id="plugin-list"></div>
     <div class="group">
       <div class="row">
         <span>视觉辅助</span>
         <span class="sub" id="dx-state">--</span>
       </div>
+      <div class="sub" style="color:var(--fg-2)">画面问答可能向模型发送未打码的画面。</div>
       <input class="inp" id="ai-input" placeholder="输入点击目标或画面问题..." />
       <div style="display:flex;gap:6px;">
         <button class="btn solid" id="btn-dx-act" style="flex:1;">视觉点击</button>
@@ -1962,11 +1981,13 @@ pub const STUDIO_HTML: &str = concat!(
   let thumbEpoch = Date.now();
   let toastTimer = null;
 
-  function showToast(msg, wmFeedback = false) {
+  function showToast(msg, kind = '') {
     const el = document.getElementById('toast');
     if (!el) return;
+    const wmFeedback = kind === 'wm-feedback';
     el.textContent = msg;
     el.classList.toggle('wm-feedback', wmFeedback);
+    el.classList.toggle('snapshot-notice', kind === 'snapshot');
     el.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), wmFeedback ? 3000 : 1800);
@@ -3615,7 +3636,7 @@ pub const STUDIO_HTML: &str = concat!(
       if (action === 'activate') {
         if (target.id !== currentMon) connectStream(target.id);
         returnToMonitor();
-        showToast(`已聚焦 · ${target.name}：${title.length > 48 ? title.slice(0, 48) + '…' : title}`, true);
+        showToast(`已聚焦 · ${target.name}：${title.length > 48 ? title.slice(0, 48) + '…' : title}`, 'wm-feedback');
         return;
       }
 
@@ -4398,8 +4419,8 @@ pub const STUDIO_HTML: &str = concat!(
     'wasm.cursor_foveated_roi': '光标焦点无损',
     'wasm.user.center_code_roi': '中心代码增强',
     'wasm.user.edge_spotlight': '底栏无损增强',
-    'wasm.user.opt_top_corner_redact': '右上通知打码',
-    'wasm.privacy_shield': '隐私区域打码',
+    'wasm.user.opt_top_corner_redact': '右上区域打码',
+    'wasm.privacy_shield': '固定区域打码',
     'wasm.cross_os_keymapper': 'Cmd 映射 Ctrl',
     'core.cursor_compositor': '硬件光标合成',
     'ai.visual_activity_digest': '屏幕焦点感知',
@@ -4464,7 +4485,7 @@ pub const STUDIO_HTML: &str = concat!(
     document.body.appendChild(a);
     a.click();
     a.remove();
-    showToast('已导出 4:4:4 原画无损 PNG');
+    showToast('已请求原画无损 PNG（不打码）', 'snapshot');
   }
 
   async function sendRemoteChord(chord, label) {
@@ -4743,12 +4764,12 @@ pub const STUDIO_HTML: &str = concat!(
     },
     {
       id: 'top_redact',
-      name: '通知打码',
+      name: '右上区域打码',
       pluginId: 'wasm.user.opt_top_corner_redact',
       label: () => '打码',
       active: () => !!pluginEnabledMap['wasm.user.opt_top_corner_redact'],
       icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>',
-      run: () => togglePluginById('wasm.user.opt_top_corner_redact', '已开启右上角通知打码', '已关闭右上角通知打码')
+      run: () => togglePluginById('wasm.user.opt_top_corner_redact', '已请求开启右上区域打码，请逐屏核对', '已请求关闭右上区域打码')
     },
     {
       id: 'cmd_ctrl',
@@ -5465,13 +5486,14 @@ pub const STUDIO_HTML: &str = concat!(
       clipSync.applyPlugin(p, version);
       const qid = PLUGIN_TO_QUICK_ID[p.id];
       const isPinned = qid ? quickDockPrefs.items.includes(qid) : false;
+      const labelId = `plugin-label-${wrap.childElementCount}`;
       const row = document.createElement('div');
       row.className = 'row';
       row.innerHTML = `
-        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;" title="${p.description || p.id}">${shortPluginLabel(p)}</span>
+        <span id="${labelId}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;" title="${p.description || p.id}">${shortPluginLabel(p)}</span>
         ${qid ? `<button class="pin-chip${isPinned ? ' pinned' : ''}" type="button" title="固定到右侧悬浮栏">${isPinned ? '已悬浮' : '+悬浮'}</button>` : ''}
         <label class="sw">
-          <input type="checkbox" ${p.id !== curtain.id && p.enabled ? 'checked' : ''} />
+          <input type="checkbox" aria-labelledby="${labelId}" ${p.id !== curtain.id && p.enabled ? 'checked' : ''} />
           <span class="sw-track"></span>
         </label>
       `;
