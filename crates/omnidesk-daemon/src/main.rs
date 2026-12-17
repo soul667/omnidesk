@@ -125,6 +125,10 @@ async fn run() -> Result<()> {
             for cidr in allow_ip {
                 state.security.manual_add_ip(&cidr)?;
             }
+            #[cfg(target_os = "linux")]
+            if !synthetic {
+                state.practical.curtain.recover_if_configured().await;
+            }
             server::run_http_server(state, bind).await?;
         }
         Commands::Auth {

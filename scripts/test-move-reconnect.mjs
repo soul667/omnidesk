@@ -1,6 +1,7 @@
 // Offline lifecycle test: real UI handlers with deterministic timers and mock sockets.
 // Pass a pre-integration web_ui.rs as an argument to print its behavior too.
 import assert from 'node:assert/strict';
+import streamCurtain from './stream-curtain.cjs';
 import {readFileSync} from 'node:fs';
 
 function handlers(path) {
@@ -10,7 +11,7 @@ function handlers(path) {
     assert(i >= 0 && j > i, from);
     return src.slice(i, j);
   }
-  return new Function('params', 'WebSocket', 'setTimeout', 'clearTimeout',
+  const make = new Function('curtain', 'params', 'WebSocket', 'setTimeout', 'clearTimeout',
     'requestAnimationFrame', 'cancelAnimationFrame', `
     const performance={now:()=>10}, location={protocol:'https:',host:'mock.invalid'};
     const document={getElementById:()=>({classList:{add(){},remove(){}}})};
@@ -25,9 +26,10 @@ function handlers(path) {
     ${part('const inputBuf =', "window.addEventListener('blur', releaseAllInputs)")}
     ${part(src.includes('function endStreamInputs(') ? 'function endStreamInputs(' : 'function connectStream(', 'function clientToCanvas')}
     ${part("canvas.addEventListener('keydown'", '// Mobile Soft Keyboard')}
-    return {connectStream,sendMove,sendButton,keys,releaseAllInputs,
+    return {connectStream,sendMove,sendButton,keys,releaseAllInputs,curtain,
       state:()=>[heldButtonsMask, heldKeys.size, moveDirty]};
   `);
+  return (...args) => make(streamCurtain(src), ...args);
 }
 
 function trial(make, fast, timing) {
@@ -86,6 +88,10 @@ function trial(make, fast, timing) {
   assert.deepEqual(third.events.slice(beforeBlur).filter(e=>!e.startsWith('m')),releases);
   assert.deepEqual(ui.state(),[0,0,false]);
   assert.equal(timers.size,0);
+  if (ui.curtain) {
+    const open=['refresh','GET /api/plugins/curtain/status'];
+    assert.deepEqual(ui.curtain.calls,['disconnect',...open,'disconnect','disconnect',...open,'disconnect',...open]);
+  }
   return {closed,afterRetry,afterSwitch};
 }
 

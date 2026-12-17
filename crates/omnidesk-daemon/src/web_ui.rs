@@ -405,6 +405,8 @@ pub const STUDIO_HTML: &str = concat!(
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .qbtn[data-item="curtain"][aria-pressed="mixed"] { color: #f9d694; }
+  .qbtn[data-item="curtain"] .qbtn-lbl { font-size: 12px; }
   .qd-sep {
     flex: none;
     width: 76%;
@@ -920,6 +922,12 @@ pub const STUDIO_HTML: &str = concat!(
     transform: translateX(15px);
     background: var(--inv-fg);
   }
+  .sw input:focus-visible + .sw-track { outline: 2px solid #93c5fd; outline-offset: 2px; }
+  #curtain-switch:indeterminate + .sw-track { background: #61451e; }
+  #curtain-switch:indeterminate + .sw-track::before {
+    transform: translateX(7.5px);
+    background: #f9d694;
+  }
 
   /* Monochrome Modals (Auth Gate & Clipboard) */
   .modal-mask {
@@ -998,6 +1006,10 @@ pub const STUDIO_HTML: &str = concat!(
     position: fixed;
     top: calc(50px + env(safe-area-inset-top, 0px));
     left: 50%;
+    width: max-content;
+    max-width: calc(100vw - 28px);
+    text-align: center;
+    text-wrap: balance;
     transform: translateX(-50%) translateY(-6px);
     padding: 5px 12px;
     border-radius: 999px;
@@ -2350,6 +2362,7 @@ pub const STUDIO_HTML: &str = concat!(
   }
 
   function endStreamInputs() {
+    curtain.disconnect();
     // A suspended RAF can outlive the old socket. Never replay it on a new monitor.
     // releaseAllInputs only sends releases while the old socket is writable.
     clipSync.pause();
@@ -2400,6 +2413,7 @@ pub const STUDIO_HTML: &str = concat!(
       if (ws !== sock) return;
       reconnectDelay = 700;
       topbarEl.classList.remove('offline');
+      curtain.refresh();
       clipSync.resume();
     };
     sock.onclose = () => {
@@ -4463,6 +4477,129 @@ pub const STUDIO_HTML: &str = concat!(
     else showToast(r.error || '发送失败');
   }
 
+  // The generic enabled flag is a policy, never a brightness acknowledgement.
+  const curtain = (() => {
+    const id = 'privacy.physical_curtain';
+    let pending = false, reading = false, dim = false, recover = false, epoch = 0;
+    let label = '暗屏';
+    let dockButton;
+    // A saved restore target is normal while dimmed. It is not a failed restoration.
+    const mixed = () => pending || (!dim && recover);
+    const description = () => dim ? '已调暗，按下恢复原始亮度' :
+      pending ? '正在核验亮度' : recover ? '恢复未确认，按下重试恢复' :
+      label === '暗屏' ? '按下调暗物理显示器' : '亮度未核实，按下重试调暗';
+    function describeButton(btn) {
+      dockButton = btn;
+      btn.setAttribute('aria-label', '物理防窥');
+      btn.setAttribute('aria-description', description());
+      btn.setAttribute('aria-pressed', mixed() ? 'mixed' : String(dim));
+      btn.setAttribute('aria-disabled', String(pending));
+      btn.setAttribute('aria-busy', String(pending));
+    }
+    function paint(next) {
+      label = next;
+      const box = document.getElementById('curtain-switch');
+      if (box) {
+        box.checked = dim;
+        box.indeterminate = mixed();
+        // Native disabling blurs a focused checkbox. Keep that one focusable but locked.
+        box.disabled = pending && document.activeElement !== box;
+        box.ariaDisabled = String(pending);
+        box.ariaBusy = String(pending);
+        box.ariaDescription = description();
+        box.closest('.row').querySelector('span').textContent = `物理防窥 · ${label}`;
+      }
+      // Keep the same accessibility node through pending, completion and status polls.
+      if (dockButton?.isConnected) {
+        dockButton.classList.toggle('active', dim);
+        dockButton.querySelector('.qbtn-lbl').textContent = label;
+        describeButton(dockButton);
+        return;
+      }
+      renderQuickDock();
+    }
+    function disconnect() {
+      ++epoch;
+      // Socket loss invalidates the reply, not the independent HTTP mutation.
+      // Keep its single-flight lock until completion or the request deadline.
+      recover = recover || pending;
+      reading = dim = false;
+      paint('待核');
+    }
+    async function request(next) {
+      const change = typeof next === 'boolean';
+      if (pending || (!change && reading)) return;
+      const token = ++epoch;
+      reading = !change;
+      if (change) { pending = true; dim = false; paint('核验中'); }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      try {
+        const response = await fetch(change ? `/api/plugins/${id}/toggle` : '/api/plugins/curtain/status', {
+          signal: controller.signal, cache: 'no-store',
+          ...(change ? {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({enabled:next})} : {})
+        });
+        if (!response.ok) throw new Error();
+        const r = await response.json();
+        if (token !== epoch) return;
+        if (r.id !== id || typeof r.restore_needed !== 'boolean') throw new Error();
+        const valid = r.ok === true && r.error === null;
+        dim = valid && r.enabled === true && r.brightness === 0 && r.restore_needed &&
+          (r.restored === false || r.restored === undefined);
+        const restored = valid && r.enabled === false && !r.restore_needed &&
+          (r.restored === true && (r.brightness === null || r.brightness === 1) ||
+           r.restored === undefined && r.brightness === 1);
+        const idle = valid && !r.restore_needed && (r.brightness === 1 || r.brightness === null);
+        // An unconfirmed off response must never redirect a restore retry to enable.
+        recover = r.restore_needed || (next === false && !restored) || (!change && recover && !idle);
+        if (change ? (next ? !dim : !restored) : !dim && !idle) {
+          dim = false;
+          const why = {unsupported:'平台不支持', no_outputs:'无可用物理输出', no_viewer:'无观看连接',
+            snapshot_uncertain:'无法确认原始亮度，未调暗', topology_changed:'输出已变化',
+            restore_uncertain:'无法确认全部输出，恢复未完成', restore_incomplete:'未能核实所有输出已恢复',
+            restore_failed:'恢复命令失败', restore_pending:'请先恢复原始亮度',
+            unavailable:'无法运行 xrandr', timeout:'命令超时', command_failed:'命令失败'}[r.error] || '亮度未核实';
+          if (change) showToast(`${why}，请检查物理屏幕${recover ? '，再次点击尝试恢复' : ''}`);
+          label = recover ? '重试恢复' : '未核实';
+        } else {
+          label = dim ? '已调暗' : recover ? '重试恢复' : '暗屏';
+          if (change) showToast(dim ? 'X11 已回读亮度 0' :
+            r.brightness === 1 ? 'X11 已回读亮度 1' : 'X11 已核实各输出恢复原始亮度');
+        }
+      } catch (_) {
+        if (token !== epoch) return;
+        recover = recover || dim || change;
+        dim = false;
+        label = recover ? '重试恢复' : '未核实';
+        if (change) showToast('未能核实亮度，请检查物理屏幕');
+      } finally {
+        clearTimeout(timer);
+        if (token === epoch) { pending = reading = false; paint(label); }
+        else if (change) {
+          pending = false;
+          paint('待核');
+          checkVisible();
+        }
+      }
+    }
+    const refresh = () => request();
+    function checkVisible() {
+      if (ws?.readyState === 1 && !document.hidden) refresh();
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && dim) disconnect();
+      else checkVisible();
+    });
+    setInterval(() => { if (dim || recover) checkVisible(); }, 5000);
+    return {id, disconnect, refresh, describeButton, toggle: () => request(!dim && !recover),
+      active: () => dim, label: () => label, bind(box) {
+        box.id = 'curtain-switch';
+        box.ariaLabel = '物理防窥';
+        box.onclick = e => { if (pending) e.preventDefault(); };
+        paint(label);
+      }};
+  })();
+
   async function togglePluginById(pluginId, toastOn, toastOff) {
     const next = !pluginEnabledMap[pluginId];
     pluginEnabledMap[pluginId] = next;
@@ -4530,12 +4667,12 @@ pub const STUDIO_HTML: &str = concat!(
     },
     {
       id: 'curtain',
-      name: '物理黑屏',
+      name: '物理防窥 · X11 亮度回读',
       pluginId: 'privacy.physical_curtain',
-      label: () => (pluginEnabledMap['privacy.physical_curtain'] ? '已黑' : '黑屏'),
-      active: () => !!pluginEnabledMap['privacy.physical_curtain'],
+      label: curtain.label,
+      active: curtain.active,
       icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m4 5 16 10"/></svg>',
-      run: () => togglePluginById('privacy.physical_curtain', '远端物理显示器已黑屏防窥（远程画面照常）', '远端物理显示器已恢复亮屏')
+      run: curtain.toggle
     },
     {
       id: 'show_desktop',
@@ -4782,6 +4919,8 @@ pub const STUDIO_HTML: &str = concat!(
 
   function renderQuickDock() {
     const scroll = qdItemsEl.scrollTop;
+    const focused = document.activeElement;
+    const restoreItem = focused?.parentElement === qdItemsEl && focused.dataset.item;
     applyQuickDockPosition();
     qdItemsEl.innerHTML = '';
     for (const id of quickDockPrefs.items) {
@@ -4792,9 +4931,11 @@ pub const STUDIO_HTML: &str = concat!(
       btn.dataset.item = id;
       btn.title = id === 'alt_tab' ? `${spec.name} (Alt+Tab)` : spec.name;
       btn.setAttribute('aria-label', btn.title);
+      if (id === 'curtain') curtain.describeButton(btn);
       btn.innerHTML = `${spec.icon}<span class="qbtn-lbl">${spec.label()}</span>`;
       btn.onclick = () => spec.run();
       qdItemsEl.appendChild(btn);
+      if (restoreItem === id) btn.focus({preventScroll:true});
     }
     const apps = quickDockPrefs.pinned_apps || [];
     if (apps.length) {
@@ -5330,7 +5471,7 @@ pub const STUDIO_HTML: &str = concat!(
         <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;" title="${p.description || p.id}">${shortPluginLabel(p)}</span>
         ${qid ? `<button class="pin-chip${isPinned ? ' pinned' : ''}" type="button" title="固定到右侧悬浮栏">${isPinned ? '已悬浮' : '+悬浮'}</button>` : ''}
         <label class="sw">
-          <input type="checkbox" ${p.enabled ? 'checked' : ''} />
+          <input type="checkbox" ${p.id !== curtain.id && p.enabled ? 'checked' : ''} />
           <span class="sw-track"></span>
         </label>
       `;
@@ -5338,6 +5479,7 @@ pub const STUDIO_HTML: &str = concat!(
         row.querySelector('.pin-chip').onclick = () => toggleQuickItemPinned(qid);
       }
       row.querySelector('input').onchange = async (ev) => {
+        if (p.id === curtain.id) return curtain.toggle();
         if (clipSync.isSetting(p.id)) {
           await clipSync.setPlugin(p.id, ev.target.checked);
           ev.target.checked = !!pluginEnabledMap[p.id];
@@ -5354,6 +5496,10 @@ pub const STUDIO_HTML: &str = concat!(
         refreshImeStatus();
       };
       wrap.appendChild(row);
+      if (p.id === curtain.id) {
+        curtain.bind(row.querySelector('input'));
+        curtain.refresh();
+      }
     }
     renderQuickDock();
   }
