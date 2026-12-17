@@ -37,6 +37,7 @@ function setup() {
   const ctx={document, setInterval(fn){ t.poll=fn; }, setTimeout,clearTimeout,AbortController,
     qdItemsEl:dock, applyQuickDockPosition(){}, quickDockPrefs:{items:['curtain']},
     ws:null, pluginEnabledMap:{}, PLUGIN_TO_QUICK_ID:{[id]:'curtain'},
+    mic:{id:'audio.remote_microphone',policy(){}},
     clipSync:{version:()=>1,isSetting:()=>false, applyPlugin(p){ctx.pluginEnabledMap[id]=p.enabled;}},
     shortPluginLabel:()=>'',refreshTransferredFiles(){},refreshImeStatus(){},showToast:m=>t.messages.push(m),
     async fetch(url,opts){

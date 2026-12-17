@@ -17,6 +17,7 @@ function handlers(path) {
     const document={getElementById:()=>({classList:{add(){},remove(){}}})};
     const keys={}, window={}, canvas={width:200,height:100,addEventListener:(k,f)=>keys[k]=f};
     const region={blocked:()=>false, invalidate(){}};
+    const mic={stop(){}};
     const clipSync={pause(){}, resume(){}, keyDown:()=>false, keyUp:()=>false};
     let rafPresentId=0, dirtyBBox=null, dirtySmallRects=[], imgData=null, imgU32=null;
     const monitors=[], qualityTier=2, renderHudMonitors=()=>{}, renderDisplayPane=()=>{}, updateVirtualCursorDom=()=>{};
@@ -60,7 +61,9 @@ function trial(make, fast, timing) {
   }
   function hold() {
     ui.sendButton(1,true); ui.sendButton(3,true);
-    for (const keyCode of [16,65,65]) ui.keys.keydown({keyCode,key:keyCode===16?'Shift':'a',preventDefault(){}});
+    let stopped=0;
+    for (const keyCode of [16,65,65]) ui.keys.keydown({keyCode,key:keyCode===16?'Shift':'a',preventDefault(){},stopPropagation(){stopped++;}});
+    if (make === current) assert.equal(stopped,3);
     ui.sendMove(1,1); ui.sendMove(2,2);
     assert.deepEqual(ui.state(),[10,2,true]);
   }

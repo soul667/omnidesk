@@ -12,6 +12,8 @@ const html = Array.from(read('web_ui.rs').matchAll(/r###"(.*?)"###|include_str!\
 const script = html.split('<script>')[1].split('</script>')[0];
 const controller = script.slice(script.indexOf('  const clipSync ='), script.indexOf('  // Top Bar & Side Panel Controls'));
 const keys = script.slice(script.indexOf("  canvas.addEventListener('keydown'"), script.indexOf('  // Mobile Soft Keyboard Bridge'));
+const tracking = script.slice(script.indexOf('  let heldButtonsMask ='), script.indexOf("  window.addEventListener('blur', releaseAllInputs)"));
+const sendText = script.slice(script.indexOf('  function sendImeText('), script.indexOf('  function syncKeyStripPosition('));
 const stream = script.slice(script.indexOf('  function endStreamInputs()'), script.indexOf('  function cancelScheduledMove()'));
 const captureStart = script.indexOf('  const region = createRegionCapture(');
 const captureHooks = script.slice(captureStart, script.indexOf("  window.addEventListener('keydown'", captureStart));
@@ -96,12 +98,12 @@ function setup(opts = {}) {
         open(){ releaseInput(); s.captureModal=true; }, close(){ s.captureModal=false; }};
     },
     triggerSnapshotDownload(){}, cancelScheduledMove(){}, resetStick(){}, longPressTimer:null, vmDragLockBtn:element(),
-    isAuthenticated:true, ws:{readyState:1,send:msg=>recordKey(JSON.parse(msg))}, heldKeys:new Map(),
-    pluginEnabledMap:{[AUTO]:s.auto, [BRIDGE]:s.bridge}, releaseAllInputs(){}, renderQuickDock(){},
+    isAuthenticated:true, ws:{readyState:1,send:msg=>recordKey(JSON.parse(msg))},
+    pluginEnabledMap:{[AUTO]:s.auto, [BRIDGE]:s.bridge}, renderQuickDock(){},
     showToast:m=>s.notes.push(m), setInterval:f=>{tick=f;},
     sendKeyTap:(key, code)=>{for(const pressed of [true,false]) recordKey({key,code,pressed});}};
-  vm.runInNewContext(`${captureHooks}\n${controller}\n${keys}\n${stream}\nObject.assign(globalThis, {sync:clipSync, region});`, ctx, {timeout:1000});
-  const key = (type, key, code, mods={}) => canvas[type]({key,code,preventDefault(){},...mods});
+  vm.runInNewContext(`${tracking}\n${sendText}\n${captureHooks}\n${controller}\n${keys}\n${stream}\nObject.assign(globalThis, {sync:clipSync, region, heldKeys, physicalKeys});`, ctx, {timeout:1000});
+  const key = (type, key, code, mods={}) => canvas[type]({key,code,preventDefault(){},stopPropagation(){},...mods});
   const paste = () => {
     key('keydown','Control','ControlLeft',{ctrlKey:true});
     key('keydown','v','KeyV',{ctrlKey:true});
@@ -284,7 +286,7 @@ test('real stream lifecycle hooks retire the old transaction and reconcile on op
   const {s,tick,ctx,hostCopy}=setup(); await tick();
   Object.assign(ctx, {
     WebSocket: class { readyState=0; close(){this.readyState=3; this.onclose?.();} },
-    location:{protocol:'https:',host:'synthetic.invalid'}, qualityTier:1, traceMoves:false,
+    location:{protocol:'https:',host:'synthetic.invalid'}, qualityTier:1, traceMoves:false, mic:{stop(){}},
     reconnectTimer:null, monitors:[], renderHudMonitors(){}, renderDisplayPane(){},
     rafPresentId:17, cancelAnimationFrame(id){s.retiredFrame=id;}
   });
@@ -366,6 +368,35 @@ test('immediate Enter never overtakes a paste or runs after failed upload', asyn
     gate.resolve(); await turn();
     assert.deepEqual(s.events.filter(x=>['key:v','key:Enter'].includes(x)),fail?[]:['key:v','key:Enter']);
   }
+});
+
+test('queued strokes keep physical identity and send Unicode as text after verified paste', async () => {
+  const {tick,s,paste,key,ctx}=setup(); await tick(); s.local=sample;
+  const gate=deferred(); s.delayPost=gate.promise; paste();
+  key('keydown','A','KeyA',{keyCode:65}); key('keyup','a','KeyA',{keyCode:65});
+  key('keydown','中','KeyZ'); key('keyup','中','KeyZ');
+  key('keydown','Shift','ShiftLeft',{keyCode:16}); await turn();
+  assert.deepEqual(s.keys.map(k=>k.key),['Control','Control']);
+  gate.resolve(); await turn();
+  assert.deepEqual(s.keys.slice(-5),[
+    {type:'key',key:'Control',code:17,pressed:false},
+    {type:'key',key:'A',code:65,pressed:true},
+    {type:'key',key:'A',code:65,pressed:false},
+    {type:'text',text:'中'},
+    {type:'key',key:'Shift',code:16,pressed:true},
+  ]);
+  key('keyup','Shift','ShiftLeft');
+  assert.deepEqual(s.keys.at(-1),{type:'key',key:'Shift',code:16,pressed:false});
+  assert.equal(ctx.heldKeys.size,0); assert.equal(ctx.physicalKeys.size,0);
+});
+
+test('canvas focus change cancels queued modifiers and text even if focus returns', async () => {
+  const {tick,s,paste,key,ctx,canvas}=setup(); await tick(); s.local=sample;
+  const gate=deferred(); s.delayPost=gate.promise; paste();
+  key('keydown','Alt','AltLeft'); key('keydown','文','KeyW'); await turn();
+  canvas.blur(); canvas.focus(); gate.resolve(); await turn();
+  assert.deepEqual(s.keys.map(k=>[k.key,k.pressed]),[['Control',true],['Control',false]]);
+  assert.equal(ctx.heldKeys.size,0); assert.equal(ctx.physicalKeys.size,0);
 });
 
 test('native text paste still works with no asynchronous browser clipboard API', async () => {

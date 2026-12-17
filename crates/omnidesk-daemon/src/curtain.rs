@@ -109,6 +109,7 @@ struct State {
     error: Option<&'static str>,
     journal: Option<journal::Journal>,
     blocked: bool,
+    stopping: bool,
 }
 
 pub struct Curtain {
@@ -192,6 +193,13 @@ impl Curtain {
     }
 
     // Sample viewers after serialization: an older disconnect must not undo a reconnect.
+    #[cfg(target_os = "linux")]
+    pub async fn shutdown(&self) -> Value {
+        // Fence queued toggles under the same lock that serializes RandR writes.
+        self.state.lock().await.stopping = true;
+        self.sync(Some(false), || (false, vec![])).await
+    }
+
     pub async fn sync(
         &self,
         request: Option<bool>,
@@ -199,6 +207,9 @@ impl Curtain {
     ) -> Value {
         let mut s = self.state.lock().await;
         if s.blocked {
+            return self.report(&s);
+        }
+        if s.stopping && request != Some(false) {
             return self.report(&s);
         }
         let (viewing, monitors) = current();
@@ -502,6 +513,18 @@ mod tests {
             Some("--output DP-1 --brightness 0.73 --output DP-2 --brightness 0.42")
         );
         assert_eq!(log.lines().last(), Some("--output DP-2 --brightness 0.88"));
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "linux")]
+    async fn shutdown_restores_even_with_viewers_and_fences_late_enables() {
+        let c = mock("shutdown");
+        let values = c.executable.as_ref().unwrap().with_extension("value");
+        std::fs::write(&values, "0.8 0.4").unwrap();
+        assert_eq!(c.sync(Some(true), viewers).await["brightness"], 0);
+        assert_eq!(c.shutdown().await["restored"], true);
+        assert_eq!(c.sync(Some(true), viewers).await["enabled"], false);
+        assert_eq!(std::fs::read_to_string(values).unwrap(), "0.8 0.4");
     }
 
     #[tokio::test]

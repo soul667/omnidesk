@@ -1,6 +1,7 @@
 use crate::capture_scheduler::MonitorCaptureScheduler;
 use crate::clipboard::{Clipboard, Failure, Revision, System};
 use crate::ime_plugin::{ImeSwitchMode, ImeSwitcherPlugin};
+use crate::microphone::{self, Microphone};
 use crate::practical_plugins::{
     curtain::{Curtain, ID as CURTAIN_ID},
     resolve_config_file_path, resolve_default_plugin_dir, PracticalPluginsHub, QuickDockPrefs,
@@ -54,6 +55,7 @@ pub struct AppState {
     pub mcp_ctx: McpServiceContext,
     pub codec_telemetry: Arc<PluginTelemetryNode>,
     pub ime_plugin: Arc<ImeSwitcherPlugin>,
+    pub microphone: Arc<Microphone>,
     pub practical: Arc<PracticalPluginsHub>,
     pub layout_supported: bool,
     pub clipboard_telemetry: Arc<PluginTelemetryNode>,
@@ -117,6 +119,7 @@ pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Resul
         .route("/api/ai/vlm", post(api_vlm_inspect))
         .route("/mcp", post(api_mcp_rpc))
         .route("/ws/stream/:monitor_id", get(ws_stream_monitor))
+        .route("/ws/microphone", get(microphone::upgrade))
         .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -134,11 +137,17 @@ pub async fn run_http_server(state: AppState, bind: SocketAddr) -> anyhow::Resul
     .tcp_nodelay(true);
     #[cfg(target_os = "linux")]
     if state.layout_supported {
-        return state
+        let result = state
             .practical
             .layouts
             .serve_until_shutdown(state.capture, std::future::IntoFuture::into_future(server))
             .await;
+        // Active WebSockets may never reach their usual disconnect handlers.
+        let curtain = state.practical.curtain.shutdown().await;
+        if curtain["restore_needed"] == true {
+            tracing::warn!(error = %curtain["error"], "curtain restoration not confirmed on exit");
+        }
+        return result;
     }
     server.await?;
     Ok(())
@@ -240,8 +249,9 @@ async fn api_auth_logout(
     State(st): State<AppState>,
     ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
 ) -> Json<Value> {
-    let ip = canonical_ip(peer_addr.ip()).to_string();
-    let _ = st.security.remove_trusted_ip(&ip);
+    let ip = canonical_ip(peer_addr.ip());
+    st.microphone.revoke(Some(ip));
+    let _ = st.security.remove_trusted_ip(&ip.to_string());
     Json(json!({ "ok": true, "removed_ip": ip }))
 }
 
@@ -405,6 +415,7 @@ async fn api_status(State(st): State<AppState>) -> Json<Value> {
     };
 
     Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "os": st.os_name,
         "arch": std::env::consts::ARCH,
         "simd_backend": simd_backend,
@@ -649,13 +660,21 @@ struct ToggleReq {
 async fn api_toggle_plugin(
     State(st): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<ToggleReq>,
 ) -> Json<Value> {
     if id == CURTAIN_ID {
         return Json(sync_curtain(&st, Some(req.enabled)).await);
     }
+    if id == microphone::ID && !st.microphone.same_origin(&headers) {
+        return Json(json!({
+            "ok": false, "error": "Microphone requires the configured HTTPS origin"
+        }));
+    }
     let ok = st.kernel.set_plugin_enabled(&id, req.enabled);
-    if id == "window.remote_screen_cage" {
+    if id == microphone::ID && !req.enabled {
+        st.microphone.revoke(None);
+    } else if id == "window.remote_screen_cage" {
         st.practical.reset_window_cage_baseline();
     }
     Json(json!({ "ok": ok, "id": id, "enabled": req.enabled }))
@@ -1201,10 +1220,11 @@ async fn ws_stream_monitor(
         .to_string();
     let peer_ip = canonical_ip(peer_addr.ip());
     let trace_moves = params.get("moveTiming").is_some_and(|v| v == "1");
+    let mic_origin = st.microphone.same_origin(&headers);
     ws.on_upgrade(move |socket| {
         let view = params.get("view").filter(|id| !id.is_empty() && id.len() <= 64)
             .map(|id| st.practical.layouts.watch(id.clone(), monitor_id));
-        let options = StreamOptions { profile, trace_moves, view };
+        let options = StreamOptions { profile, trace_moves, view, mic_origin };
         handle_monitor_ws(socket, peer_ip, ua, monitor_id, options, st)
     })
 }
@@ -1212,6 +1232,7 @@ async fn ws_stream_monitor(
 struct StreamOptions {
     profile: NetQualityProfile,
     trace_moves: bool,
+    mic_origin: bool,
     view: Option<crate::layout::View>,
 }
 
@@ -1223,13 +1244,15 @@ async fn handle_monitor_ws(
     options: StreamOptions,
     st: AppState,
 ) {
+    // This monitor connection alone owns the strong reference. Closing it revokes audio.
+    let mut mic_owner = None;
     let _online_guard = st.security.mark_stream_active(peer_ip, &ua);
     let viewer_guard = st.scheduler.acquire_viewer(monitor_id);
     st.practical.set_active_remote_monitor(Some(monitor_id));
     sync_curtain(&st, None).await;
     let mut rx = st.kernel.subscribe_monitor(monitor_id);
 
-    let StreamOptions { profile, trace_moves, view } = options;
+    let StreamOptions { profile, trace_moves, view, mic_origin } = options;
     let mut current_profile = profile;
     let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1458,6 +1481,16 @@ async fn handle_monitor_ws(
                             _ => {}
                         }
                     }
+                    Some(Ok(Message::Text(txt))) if txt == "mic:request" => {
+                        let ticket = if mic_origin && st.security.is_ip_trusted(peer_ip) {
+                            st.microphone.issue(peer_ip, &mut mic_owner)
+                        } else { None };
+                        let reply = json!({"event": "mic_ticket", "ticket": ticket});
+                        if socket.send(Message::Text(reply.to_string())).await.is_err() { break; }
+                    }
+                    Some(Ok(Message::Text(txt))) if txt == "mic:stop" => {
+                        drop(mic_owner.take());
+                    }
                     Some(Ok(Message::Text(txt))) => {
                         st.scheduler.notify_user_activity(Some(monitor_id));
                         if let Ok(ev) = serde_json::from_str::<InputEvent>(&txt) {
@@ -1474,6 +1507,7 @@ async fn handle_monitor_ws(
         }
     }
 
+    drop(mic_owner);
     // Release this stream's buttons and post-filter keys before dropping its viewer.
     if held_buttons_mask != 0 {
         let mons = st.kernel.monitors();
@@ -1511,7 +1545,7 @@ pub fn build_app_state(
     let sec_path = security_config_path
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| resolve_config_file_path("omnidesk_security.json"));
-    let security = SecurityGuard::load_or_create(&sec_path);
+    let security = SecurityGuard::load_or_create(&sec_path)?;
 
     let security_telemetry = PluginTelemetryNode::new(
         "security.trusted_ip_2fa",
@@ -1555,6 +1589,7 @@ pub fn build_app_state(
     kernel.register_telemetry_node(vdisp_telemetry);
 
     let ime_plugin = ImeSwitcherPlugin::register(&kernel);
+    let microphone = Microphone::register(&kernel, force_synthetic || platform.is_synthetic_fallback);
     let practical = PracticalPluginsHub::register(&kernel);
     let layout_supported = cfg!(target_os = "linux") && !platform.is_synthetic_fallback;
     if layout_supported {
@@ -1623,6 +1658,7 @@ pub fn build_app_state(
         mcp_ctx,
         codec_telemetry,
         ime_plugin,
+        microphone,
         practical,
         layout_supported,
         clipboard_telemetry,

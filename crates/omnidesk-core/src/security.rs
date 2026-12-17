@@ -399,12 +399,27 @@ impl Drop for OnlineStreamGuard {
 }
 
 impl SecurityGuard {
-    pub fn load_or_create(path: impl AsRef<Path>) -> Arc<Self> {
+    pub fn load_or_create(path: impl AsRef<Path>) -> Result<Arc<Self>> {
         let config_path = path.as_ref().to_path_buf();
-        let cfg: SecurityConfig = std::fs::read_to_string(&config_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        // A restart must never replace existing credentials or silently reset a broken file.
+        let cfg = match std::fs::read(&config_path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                use std::io::Write;
+                let cfg = SecurityConfig::default();
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                opts.open(&config_path)?
+                    .write_all(&serde_json::to_vec_pretty(&cfg)?)?;
+                cfg
+            }
+            Err(err) => return Err(err.into()),
+        };
 
         let guard = Arc::new(Self {
             config_path,
@@ -413,8 +428,7 @@ impl SecurityGuard {
             stranger_ips_seen: RwLock::new(HashMap::new()),
             failed_attempts: RwLock::new(HashMap::new()),
         });
-        let _ = guard.persist();
-        guard
+        Ok(guard)
     }
 
     pub fn persist(&self) -> Result<()> {
@@ -423,10 +437,8 @@ impl SecurityGuard {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(
-                &self.config_path,
-                std::fs::Permissions::from_mode(0o600),
-            );
+            let _ =
+                std::fs::set_permissions(&self.config_path, std::fs::Permissions::from_mode(0o600));
         }
         Ok(())
     }
@@ -725,18 +737,33 @@ mod tests {
     fn test_stranger_ip_login_auto_whitelists() {
         let tmp = std::env::temp_dir().join("omnidesk_test_sec_v2.json");
         let _ = std::fs::remove_file(&tmp);
-        let guard = SecurityGuard::load_or_create(&tmp);
+        let guard = SecurityGuard::load_or_create(&tmp).unwrap();
 
         let stranger: IpAddr = "10.25.130.77".parse().unwrap();
         assert!(!guard.is_ip_trusted(stranger));
 
         let code = guard.current_totp_code().unwrap();
         guard
-            .authenticate_and_whitelist_ip(stranger, DEFAULT_INITIAL_PASSWORD, &code, "Mozilla/5.0 (Linux; Android 15)")
+            .authenticate_and_whitelist_ip(
+                stranger,
+                DEFAULT_INITIAL_PASSWORD,
+                &code,
+                "Mozilla/5.0 (Linux; Android 15)",
+            )
             .unwrap();
 
         // Once logged in with Password + 2FA, future checks pass immediately without re-entering!
         assert!(guard.is_ip_trusted(stranger));
+        let mut saved = std::fs::read(&tmp).unwrap();
+        saved.extend_from_slice(b"\n\n");
+        std::fs::write(&tmp, &saved).unwrap();
+        assert!(SecurityGuard::load_or_create(&tmp)
+            .unwrap()
+            .is_ip_trusted(stranger));
+        assert_eq!(std::fs::read(&tmp).unwrap(), saved);
+        std::fs::write(&tmp, b"{").unwrap();
+        assert!(SecurityGuard::load_or_create(&tmp).is_err());
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"{");
         let _ = std::fs::remove_file(&tmp);
     }
 }

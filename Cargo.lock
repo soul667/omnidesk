@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "omnidesk-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1003,7 +1003,7 @@ dependencies = [
 
 [[package]]
 name = "omnidesk-codecs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "omnidesk-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1034,12 +1034,14 @@ dependencies = [
 
 [[package]]
 name = "omnidesk-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
  "bytes",
  "clap",
+ "getrandom 0.2.17",
+ "libc",
  "omnidesk-ai",
  "omnidesk-codecs",
  "omnidesk-core",
@@ -1059,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "omnidesk-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -1073,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "omnidesk-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "omnidesk-core",

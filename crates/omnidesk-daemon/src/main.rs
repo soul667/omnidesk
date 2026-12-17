@@ -3,6 +3,7 @@ mod capture_scheduler;
 mod clipboard;
 mod ime_plugin;
 mod layout;
+mod microphone;
 mod move_timing;
 mod practical_plugins;
 mod server;
@@ -139,7 +140,7 @@ async fn run() -> Result<()> {
         } => {
             let sec_path = security_config
                 .unwrap_or_else(|| practical_plugins::resolve_config_file_path("omnidesk_security.json"));
-            let guard = SecurityGuard::load_or_create(&sec_path);
+            let guard = SecurityGuard::load_or_create(&sec_path)?;
             if let Some(pw) = set_password {
                 guard.update_password(&pw)?;
             }

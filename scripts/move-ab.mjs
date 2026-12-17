@@ -15,6 +15,7 @@ const make = new Function('params','ws','ctx','requestAnimationFrame','cancelAni
   const window = {}, currentMon = 1, keys = {}, updateVirtualCursorDom = () => {};
   const canvas = {width:128, height:64, addEventListener:(k,f)=>keys[k]=f};
   const region = {blocked:()=>false, invalidate(){}, present(){}};
+  const mic = {stop(){}};
   const clipSync = {pause(){}, resume(){}, keyDown:()=>false, keyUp:()=>false};
   let vcurX=0, vcurY=0;
   ${part('let imgData = null;', 'let serverRttMs')}
@@ -62,9 +63,10 @@ function frame(seq, marker, reference) {
 }
 
 async function correctness(fast){
-  const c=setup(fast,false), ev={key:'a',keyCode:65,preventDefault(){}};
+  const c=setup(fast,false), ev={key:'a',keyCode:65,preventDefault(){},stopPropagation(){this.stopped=true;}};
   c.sendMove(1,1);c.sendMove(2,2);c.sendButton(1,true);
   c.sendMove(3,3);c.sendScrollTicks(0,1);c.sendMove(4,4);c.keys.keydown(ev);
+  assert.equal(ev.stopped,true);
   c.sendMove(5,5);c.releaseAllInputs();c.tick();
   const ops=c.sent.map(v=>v.type?`key${+v.pressed}`:v.getUint8(0)===1?`m${v.getInt32(4,true)}`:
     v.getUint8(0)===2?`b${v.getUint8(2)}`:'scroll');

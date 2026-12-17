@@ -181,7 +181,8 @@ async fn stale_hardware_and_manual_changes_block_all_writes() {
             fs::write(&value, "0.0 0.66").unwrap();
         }
         let c = restart(&path, &format!("stale_{f}"));
-        let r = c.recover(open(&dir)).await;
+        // Match daemon startup: a concurrent child can still hold the inherited lock.
+        let r = c.recover(Journal::after_writer(|| open(&dir)).await).await;
         assert_eq!(r["error"], "restore_uncertain", "{f}: {r}");
         assert_eq!(r["restore_needed"], true);
         assert_eq!(
@@ -200,7 +201,7 @@ async fn stale_hardware_and_manual_changes_block_all_writes() {
     fs::write(fault, "").unwrap();
     fs::write(&value, "0.0 0.0").unwrap();
     let c = restart(&path, "returned");
-    assert_eq!(c.recover(open(&dir)).await["restored"], true);
+    assert_eq!(c.recover(Journal::after_writer(|| open(&dir)).await).await["restored"], true);
     assert_eq!(fs::read_to_string(value).unwrap(), "0.37 0.82");
 }
 
@@ -217,13 +218,13 @@ async fn partial_restart_and_lost_confirmation() {
     drop(c);
     fs::write(&fault, "partial_exit").unwrap();
     let c = restart(&path, "restart1");
-    assert_eq!(c.recover(open(&dir)).await["error"], "restore_failed");
+    assert_eq!(c.recover(Journal::after_writer(|| open(&dir)).await).await["error"], "restore_failed");
     assert_eq!(fs::read_to_string(&value).unwrap(), "0.61 0.0");
     assert!(dir.join("curtain.json").exists());
     drop(c);
     fs::write(&fault, "lose_readback").unwrap();
     let c = restart(&path, "restart2");
-    assert_eq!(c.recover(open(&dir)).await["error"], "restore_incomplete");
+    assert_eq!(c.recover(Journal::after_writer(|| open(&dir)).await).await["error"], "restore_incomplete");
     assert_eq!(fs::read_to_string(&value).unwrap(), "0.61 0.49");
     assert!(dir.join("curtain.json").exists());
     fs::write(fault, "").unwrap();
